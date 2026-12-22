@@ -54,14 +54,12 @@ if ($dllPath -and (Test-Path $dllPath)) {
 }
 
 # Direct registry cleanup is idempotent and covers a missing DLL / partial unregistration.
-$regExe = Join-Path $env:SystemRoot "System32\reg.exe"
-foreach ($key in @(
-    "HKCR\CLSID\$clsid",
-    "HKLM\SOFTWARE\Microsoft\CTF\TIP\$clsid",
-    "HKCU\SOFTWARE\Microsoft\CTF\TIP\$clsid"
-)) {
-    & $regExe delete $key /f 2>$null | Out-Null
+function Remove-RegTree($root, [string]$subKey) {
+    try { $root.DeleteSubKeyTree($subKey, $false) } catch {}
 }
+Remove-RegTree ([Microsoft.Win32.Registry]::ClassesRoot) "CLSID\$clsid"
+Remove-RegTree ([Microsoft.Win32.Registry]::LocalMachine) "SOFTWARE\Microsoft\CTF\TIP\$clsid"
+Remove-RegTree ([Microsoft.Win32.Registry]::CurrentUser) "SOFTWARE\Microsoft\CTF\TIP\$clsid"
 
 Write-Host "YIM TIP unregistered. Restart open applications (or sign out/in) to release loaded copies of YimIme_*.dll."
 
