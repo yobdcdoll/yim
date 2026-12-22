@@ -4,27 +4,125 @@
   "updated_at": "2026-12-22T08:00:00Z",
   "source": "sample-feed-v2",
   "entries": [
-    {"pinyin": "zundu", "word": "尊嘟", "weight": 900, "source": "sample-feed-v2"},
-    {"pinyin": "zundu", "word": "尊嘟假嘟", "weight": 950, "source": "sample-feed-v2"},
-    {"pinyin": "jiayou", "word": "加油", "weight": 800, "source": "sample-feed-v2"},
-    {"pinyin": "jiarenmen", "word": "家人们", "weight": 900, "source": "sample-feed-v2"},
-    {"pinyin": "yyds", "word": "永远的神", "weight": 850, "source": "sample-feed-v2"},
-    {"pinyin": "pozhang", "word": "破防", "weight": 800, "source": "sample-feed-v2"},
-    {"pinyin": "shuanq", "word": "栓Q", "weight": 750, "source": "sample-feed-v2"},
-    {"pinyin": "juejuezi", "word": "绝绝子", "weight": 900, "source": "sample-feed-v2"},
-    {"pinyin": "tangping", "word": "躺平", "weight": 820, "source": "sample-feed-v2"},
-    {"pinyin": "neijuan", "word": "内卷", "weight": 820, "source": "sample-feed-v2"},
-    {"pinyin": "xianyanbao", "word": "显眼包", "weight": 900, "source": "sample-feed-v2"},
-    {"pinyin": "zhongcao", "word": "种草", "weight": 700, "source": "sample-feed-v2"},
-    {"pinyin": "bale", "word": "芭比Q了", "weight": 650, "source": "sample-feed-v2"},
-    {"pinyin": "yinghe", "word": "硬核", "weight": 720, "source": "sample-feed-v2"},
-    {"pinyin": "chengshi", "word": "城市", "weight": 500, "source": "sample-feed-v2"},
-    {"pinyin": "chengshi", "word": "城市漫步", "weight": 900, "source": "sample-feed-v2"},
-    {"pinyin": "citywalk", "word": "城市漫步", "weight": 900, "source": "sample-feed-v2"},
-    {"pinyin": "qingxu", "word": "情绪价值", "weight": 920, "source": "sample-feed-v2"},
-    {"pinyin": "qingxujiazhi", "word": "情绪价值", "weight": 920, "source": "sample-feed-v2"},
-    {"pinyin": "zhongcao", "word": "种草", "weight": 700, "source": "sample-feed-v2"},
-    {"pinyin": "xianyanbao", "word": "显眼包", "weight": 900, "source": "sample-feed-v2"},
-    {"pinyin": "duanwu", "word": "端午", "weight": 760, "source": "sample-feed-v2"}
+    {
+      "pinyin": "zundu",
+      "word": "尊嘟",
+      "weight": 900,
+      "source": "sample-feed-v2"
+    },
+    {
+      "pinyin": "zundu",
+      "word": "尊嘟假嘟",
+      "weight": 950,
+      "source": "sample-feed-v2"
+    },
+    {
+      "pinyin": "jiayou",
+      "word": "加油",
+      "weight": 800,
+      "source": "sample-feed-v2"
+    },
+    {
+      "pinyin": "jiarenmen",
+      "word": "家人们",
+      "weight": 900,
+      "source": "sample-feed-v2"
+    },
+    {
+      "pinyin": "yyds",
+      "word": "永远的神",
+      "weight": 850,
+      "source": "sample-feed-v2"
+    },
+    {
+      "pinyin": "pozhang",
+      "word": "破防",
+      "weight": 800,
+      "source": "sample-feed-v2"
+    },
+    {
+      "pinyin": "shuanq",
+      "word": "栓Q",
+      "weight": 750,
+      "source": "sample-feed-v2"
+    },
+    {
+      "pinyin": "juejuezi",
+      "word": "绝绝子",
+      "weight": 900,
+      "source": "sample-feed-v2"
+    },
+    {
+      "pinyin": "tangping",
+      "word": "躺平",
+      "weight": 820,
+      "source": "sample-feed-v2"
+    },
+    {
+      "pinyin": "neijuan",
+      "word": "内卷",
+      "weight": 820,
+      "source": "sample-feed-v2"
+    },
+    {
+      "pinyin": "xianyanbao",
+      "word": "显眼包",
+      "weight": 900,
+      "source": "sample-feed-v2"
+    },
+    {
+      "pinyin": "zhongcao",
+      "word": "种草",
+      "weight": 700,
+      "source": "sample-feed-v2"
+    },
+    {
+      "pinyin": "bale",
+      "word": "芭比Q了",
+      "weight": 650,
+      "source": "sample-feed-v2"
+    },
+    {
+      "pinyin": "yinghe",
+      "word": "硬核",
+      "weight": 720,
+      "source": "sample-feed-v2"
+    },
+    {
+      "pinyin": "chengshi",
+      "word": "城市",
+      "weight": 500,
+      "source": "sample-feed-v2"
+    },
+    {
+      "pinyin": "chengshi",
+      "word": "城市漫步",
+      "weight": 900,
+      "source": "sample-feed-v2"
+    },
+    {
+      "pinyin": "citywalk",
+      "word": "城市漫步",
+      "weight": 900,
+      "source": "sample-feed-v2"
+    },
+    {
+      "pinyin": "qingxu",
+      "word": "情绪价值",
+      "weight": 920,
+      "source": "sample-feed-v2"
+    },
+    {
+      "pinyin": "qingxujiazhi",
+      "word": "情绪价值",
+      "weight": 920,
+      "source": "sample-feed-v2"
+    },
+    {
+      "pinyin": "duanwu",
+      "word": "端午",
+      "weight": 760,
+      "source": "sample-feed-v2"
+    }
   ]
 }

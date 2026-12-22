@@ -158,6 +158,16 @@ void TestBaseAndRanking(const std::wstring& tempRoot) {
         if (c.word == L"拟好") hasNihaoVariant = true;
     }
     CHECK(hasNihaoVariant);
+    // Exact-pinyin words (你好, 拟好, 泥号) come before the prefix prediction 你好吗.
+    CHECK(nihao.size() >= 4 && nihao[3].word == L"你好吗" && !nihao[3].exact);
+
+    auto p = store.Query(L"pinyin");
+    CHECK(!p.empty());
+    CHECK_EQ_W(p[0].word, L"拼音");
+
+    auto tige = store.Query(L"tigejianyi");
+    CHECK(!tige.empty());
+    CHECK_EQ_W(tige[0].word, L"提个建议");
 
     auto ni = store.Query(L"ni");
     CHECK(!ni.empty());
@@ -245,6 +255,18 @@ void TestPersonal(const std::wstring& tempRoot) {
     CHECK(!error.empty());
     CHECK(corrupt.Stats().personalEntries == 0);
     CHECK(corrupt.Query(L"nihao")[0].word == L"你好");
+
+    // Legacy raw-pinyin records (pinyin == word) are ignored and do not pollute ranking.
+    WriteRaw(JoinPath(dir, L"personal.json"),
+             "{\"schema\":1,\"entries\":[{\"pinyin\":\"tigejianyi\",\"word\":\"tigejianyi\",\"count\":9},"
+             "{\"pinyin\":\"nihao\",\"word\":\"拟好\",\"count\":1}]}");
+    LexiconStore cleaned(dir);
+    error.clear();
+    CHECK(cleaned.Initialize(&error));
+    CHECK(cleaned.Stats().personalEntries == 1);
+    auto cleanedResult = cleaned.Query(L"tigejianyi");
+    CHECK(!cleanedResult.empty());
+    CHECK_EQ_W(cleanedResult[0].word, L"提个建议");
 }
 
 void TestHotReload(const std::wstring& tempRoot) {

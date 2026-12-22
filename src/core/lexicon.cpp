@@ -341,6 +341,8 @@ bool LexiconStore::LoadPersonalLocked(std::string* error) {
         std::wstring pinyin = NormalizePinyin(Utf8ToWide(JsonString(item, "pinyin")));
         std::wstring word = Utf8ToWide(JsonString(item, "word"));
         if (!IsValidNormalizedPinyin(pinyin) || word.empty()) continue;
+        // Older builds could record raw-pinyin fallbacks (pinyin == word); ignore that noise.
+        if (pinyin == word) continue;
         double countValue = JsonNumber(item, "count", 0.0);
         if (countValue < 1.0) continue;
         int count = static_cast<int>(std::min<double>(countValue, kMaxPersonalCount));
@@ -464,8 +466,10 @@ std::vector<Candidate> LexiconStore::Query(const std::wstring& rawInput, size_t 
     }
 
     std::sort(results.begin(), results.end(), [](const Candidate& a, const Candidate& b) {
-        if (a.score != b.score) return a.score > b.score;
+        // Full-pinyin matches always rank ahead of prefix predictions; within each tier,
+        // higher weighted score wins.
         if (a.exact != b.exact) return a.exact;
+        if (a.score != b.score) return a.score > b.score;
         if (a.pinyin.size() != b.pinyin.size()) return a.pinyin.size() < b.pinyin.size();
         if (a.baseWeight != b.baseWeight) return a.baseWeight > b.baseWeight;
         return a.word < b.word;

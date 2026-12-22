@@ -46,7 +46,30 @@ add_executable(yim_service
 )
 target_link_libraries(yim_service PRIVATE yim_core yim_common winhttp)
 
-# Further targets (YimIme TIP DLL, tests) are appended below.
+# ---------------------------------------------------------------------------
+# YimIme.dll: x64 TSF text service (TIP). Loaded into host application processes,
+# so it contains no networking code, only local lexicon files + named-pipe IPC.
+# ---------------------------------------------------------------------------
+add_library(YimIme SHARED
+  src/tsf/dllmain.cpp
+  src/tsf/classfactory.cpp
+  src/tsf/register.cpp
+  src/tsf/module_state.cpp
+  src/tsf/edit_session.cpp
+  src/tsf/candidate_window.cpp
+  src/tsf/text_service.cpp
+  src/tsf/YimIme.def
+)
+target_link_libraries(YimIme PRIVATE yim_core yim_common ole32 oleaut32 uuid user32 gdi32 advapi32)
+set_target_properties(YimIme PROPERTIES OUTPUT_NAME "YimIme" PREFIX "" SUFFIX ".dll")
+target_compile_definitions(YimIme PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+
+# Diagnostic/activation CLI for the TIP language profile (used by scripts and tests).
+add_executable(yim_tipctl src/tools/yim_tipctl.cpp)
+target_link_libraries(yim_tipctl PRIVATE ole32 oleaut32 uuid)
+target_include_directories(yim_tipctl PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+
+# Tests are appended below.
 
 if(YIM_BUILD_TESTS)
   enable_testing()
