@@ -35,7 +35,18 @@ add_library(yim_core STATIC
 )
 target_link_libraries(yim_core PUBLIC yim_common)
 
-# Further targets (YimIme TIP DLL, yim_service) are appended below.
+# ---------------------------------------------------------------------------
+# yim_service.exe: background hotword updater + named-pipe IPC server.
+# All network access (WinHTTP) is confined to this executable.
+# ---------------------------------------------------------------------------
+add_executable(yim_service
+  src/service/main.cpp
+  src/service/hotword_source.cpp
+  src/service/hotword_service.cpp
+)
+target_link_libraries(yim_service PRIVATE yim_core yim_common winhttp)
+
+# Further targets (YimIme TIP DLL, tests) are appended below.
 
 if(YIM_BUILD_TESTS)
   enable_testing()
