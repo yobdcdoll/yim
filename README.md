@@ -357,6 +357,7 @@ $svc = "$env:LOCALAPPDATA\YIM\bin\yim_service.exe"
 | 核心单测（JSON/UTF、热词校验、排序、个人词库、热词热加载、噪音过滤） | `build\Release\yim_core_tests.exe` | **136 项检查，0 失败** |
 | 非 GUI 集成验证（单测 + 服务 v1→v2、同版本 no-op、旧版本不降级、非法/缺失源回滚、IPC ping、DLL 无网络导入） | `powershell -File scripts\verify.ps1` | **19 项检查，0 失败** |
 | 记事本端到端冒烟（内联拼音、光标后追加、空格/数字上屏、Shift 中英切换、Esc/退格、Enter 原始字母、个人词频提升、5 候选横向分页、PageUp/PageDown、上下键跨页、中文标点、Ctrl+. 切换） | `powershell -File tests\gui_smoke.ps1` | **23 项检查，0 失败** |
+| Chromium/Electron 宿主抽查 | Edge app 模式打开本地 `contenteditable` 测试页，`SendInput` 输入 `nihao` → 空格上屏 → `ni` + PageDown + 数字 | 组合期间页面收到 `compositionupdate` / `insertCompositionText: nihao`，文本在光标处内联显示，空格上屏「你好」，横向候选栏定位正确 |
 | HTTP 热词源 | 本地 Node HTTP 服务提供 `hotwords.v2.sample.json`，`yim_service.exe once --source-url http://127.0.0.1:18765/hotwords.json` | 成功拉取并更新 v1 → v2（20 条） |
 | 注册与 Profile | `regsvr32 /s` + `yim_tipctl info` | `InprocServer32` 指向 `%LOCALAPPDATA%\YIM\bin\YimIme_<hash>.dll`；`YIM 中文输入法` profile `enabled=1`；激活后 `active=1`；服务 `ping/status/refresh/shutdown` 正常 |
 | 构建 | `scripts\build.ps1`（VS 2022 Build Tools / MSVC 14.44 / SDK 10.0.26100 / CMake VS 生成器 x64） | 0 error / 0 warning（`/W4`） |
@@ -385,7 +386,7 @@ $svc = "$env:LOCALAPPDATA\YIM\bin\yim_service.exe"
 - **未实现 TSF 组合下划线样式**（Display Attribute Provider）：内联拼音目前沿用宿主默认样式，未画微软拼音式下划线/点线。
 - **中文标点按 US 键盘布局映射**，`-`/`=` 在组合中用于翻页，组合外的符号映射有限；没有全角字母/数字模式、符号大全、简繁切换、软键盘、颜文字。
 - **无状态栏/语言栏按钮**，中英文切换 Toast 是简单的 800ms 小浮窗；`Ctrl+.` 标点模式与个人设置不持久化（每次激活重置）。
-- 只在 **Windows 11 记事本**做了端到端验证；Office、Chromium/Electron（飞书、Orca、VS Code 等）、终端、UWP、密码框/安全模式等宿主尚未逐一验证。
+- 端到端验证以 **Windows 11 记事本** 为主，另外对 Chromium（Edge）`contenteditable` 做了内联组合与候选栏抽查；Office、终端（Windows Terminal 等）、UWP、密码框/安全模式等宿主尚未逐一验证。
 - 只构建 **x64**；32 位宿主应用、ARM64 设备暂不支持。
 
 ### 词库与后台服务
