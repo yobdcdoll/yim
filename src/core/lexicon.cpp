@@ -1,0 +1,506 @@
+#include "lexicon.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "common/utf.h"
+
+namespace yim {
+
+namespace {
+
+constexpr wchar_t kKeySeparator = L'\x1f';
+
+bool IsValidNormalizedPinyin(const std::wstring& p) {
+    if (p.empty()) return false;
+    for (wchar_t c : p) {
+        if (c < L'a' || c > L'z') return false;
+    }
+    return true;
+}
+
+// Raw pinyin may contain ASCII letters and apostrophe syllable separators only.
+bool IsValidRawPinyin(const std::string& rawUtf8) {
+    std::wstring raw = Utf8ToWide(rawUtf8);
+    bool hasLetter = false;
+    for (wchar_t c : raw) {
+        if ((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z')) {
+            hasLetter = true;
+        } else if (c != L'\'') {
+            return false;
+        }
+    }
+    return hasLetter;
+}
+
+}  // namespace
+
+LexiconStore::LexiconStore(const std::wstring& dataDir) : dataDir_(dataDir) {}
+
+void LexiconStore::SetDataDir(const std::wstring& dataDir) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    dataDir_ = dataDir;
+}
+
+std::wstring LexiconStore::BasePath() const {
+    return JoinPath(dataDir_, L"base_dict.json");
+}
+
+std::wstring LexiconStore::HotPath() const {
+    return JoinPath(dataDir_, L"hotwords.json");
+}
+
+std::wstring LexiconStore::PersonalPath() const {
+    return JoinPath(dataDir_, L"personal.json");
+}
+
+std::wstring LexiconStore::NormalizePinyin(const std::wstring& raw) {
+    std::wstring out;
+    out.reserve(raw.size());
+    for (wchar_t c : raw) {
+        if (c >= L'A' && c <= L'Z') {
+            out.push_back(static_cast<wchar_t>(c - L'A' + L'a'));
+        } else if (c >= L'a' && c <= L'z') {
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
+std::wstring LexiconStore::MakePersonalKey(const std::wstring& pinyin, const std::wstring& word) {
+    std::wstring key;
+    key.reserve(pinyin.size() + 1 + word.size());
+    key.append(pinyin);
+    key.push_back(kKeySeparator);
+    key.append(word);
+    return key;
+}
+
+bool LexiconStore::Initialize(std::string* error) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (error) error->clear();
+    bool baseOk = LoadBaseLocked(error);
+    if (!baseOk) return false;
+
+    std::string hotErr;
+    if (!LoadHotLocked(&hotErr) && error && !hotErr.empty()) {
+        *error += hotErr;
+    }
+    std::string personalErr;
+    if (!LoadPersonalLocked(&personalErr) && error && !personalErr.empty()) {
+        if (!error->empty()) error->push_back(';');
+        *error += personalErr;
+    }
+    return true;
+}
+
+bool LexiconStore::LoadBase(std::string* error) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return LoadBaseLocked(error);
+}
+
+bool LexiconStore::LoadBaseLocked(std::string* error) {
+    auto fail = [&](const std::string& msg) {
+        if (error) *error = "base_dict load failed: " + msg;
+        return false;
+    };
+    std::wstring path = BasePath();
+    std::string bytes;
+    if (!ReadFileBytes(path, &bytes)) return fail("cannot read " + WideToUtf8(path));
+    if (bytes.size() >= 3 && static_cast<unsigned char>(bytes[0]) == 0xEF &&
+        static_cast<unsigned char>(bytes[1]) == 0xBB && static_cast<unsigned char>(bytes[2]) == 0xBF) {
+        bytes.erase(0, 3);
+    }
+    JsonValue doc;
+    std::string parseErr;
+    if (!JsonValue::Parse(bytes, &doc, &parseErr)) return fail("invalid JSON: " + parseErr);
+    if (!doc.IsObject()) return fail("root must be an object");
+    const JsonValue* entries = doc.Find("entries");
+    if (!entries || !entries->IsArray()) return fail("missing entries array");
+
+    std::unordered_map<std::wstring, std::vector<BaseEntry>> next;
+    size_t count = 0;
+    for (const JsonValue& item : entries->Items()) {
+        if (!item.IsObject()) continue;
+        const JsonValue* pv = item.Find("pinyin");
+        const JsonValue* wv = item.Find("word");
+        if (!pv || !pv->IsString() || !wv || !wv->IsString()) continue;
+        std::wstring pinyin = NormalizePinyin(Utf8ToWide(pv->AsString()));
+        std::wstring word = Utf8ToWide(wv->AsString());
+        if (!IsValidNormalizedPinyin(pinyin) || word.empty()) continue;
+        double weight = JsonNumber(item, "weight", 100.0);
+        if (!(weight >= 0.0)) weight = 0.0;
+        auto& bucket = next[pinyin];
+        bool merged = false;
+        for (BaseEntry& existing : bucket) {
+            if (existing.word == word) {
+                existing.weight = std::max(existing.weight, weight);
+                merged = true;
+                break;
+            }
+        }
+        if (!merged) bucket.push_back(BaseEntry{word, weight});
+        ++count;
+    }
+    if (next.empty()) return fail("dictionary has no valid entries");
+    base_ = std::move(next);
+    baseEntryCount_ = count;
+    baseStamp_ = GetFileStamp(path);
+    baseLoaded_ = true;
+    return true;
+}
+
+bool LexiconStore::ValidateHotwordsDocument(const JsonValue& doc, HotwordsValidation* out,
+                                            std::string* error) {
+    auto fail = [&](const std::string& msg) {
+        if (error) *error = msg;
+        return false;
+    };
+    if (!doc.IsObject()) return fail("root must be an object");
+    const JsonValue* schema = doc.Find("schema");
+    if (!schema || !schema->IsNumber() || schema->AsNumber() != 1.0) {
+        return fail("unsupported or missing schema (expected 1)");
+    }
+    const JsonValue* version = doc.Find("version");
+    if (!version || !version->IsNumber() || version->AsNumber() < 1.0 ||
+        std::floor(version->AsNumber()) != version->AsNumber()) {
+        return fail("version must be a positive integer");
+    }
+    const JsonValue* entries = doc.Find("entries");
+    if (!entries || !entries->IsArray()) return fail("missing entries array");
+    if (entries->Items().empty()) return fail("entries must not be empty");
+
+    HotwordsValidation result;
+    result.version = static_cast<int>(version->AsNumber());
+    result.updatedAt = JsonString(doc, "updated_at");
+    result.source = JsonString(doc, "source");
+    for (size_t i = 0; i < entries->Items().size(); ++i) {
+        const JsonValue& item = entries->Items()[i];
+        const std::string where = "entries[" + std::to_string(i) + "]";
+        if (!item.IsObject()) return fail(where + " is not an object");
+        std::string pinyinRaw = JsonString(item, "pinyin");
+        std::string wordUtf8 = JsonString(item, "word");
+        if (pinyinRaw.empty() || wordUtf8.empty()) return fail(where + " needs pinyin and word");
+        if (!IsValidRawPinyin(pinyinRaw)) {
+            return fail(where + " has invalid pinyin");
+        }
+        if (Utf8ToWide(wordUtf8).empty()) return fail(where + " has invalid UTF-8 word");
+        const JsonValue* weight = item.Find("weight");
+        if (weight && !weight->IsNumber()) return fail(where + " weight must be a number");
+        if (weight && (weight->AsNumber() < 0.0 || weight->AsNumber() > 1000000.0)) {
+            return fail(where + " weight out of range");
+        }
+    }
+    result.entryCount = entries->Items().size();
+    if (out) *out = result;
+    if (error) error->clear();
+    return true;
+}
+
+bool LexiconStore::ValidateHotwordsText(const std::string& jsonText, HotwordsValidation* out,
+                                        std::string* error) {
+    std::string text = jsonText;
+    if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF &&
+        static_cast<unsigned char>(text[1]) == 0xBB && static_cast<unsigned char>(text[2]) == 0xBF) {
+        text.erase(0, 3);
+    }
+    JsonValue doc;
+    std::string parseErr;
+    if (!JsonValue::Parse(text, &doc, &parseErr)) {
+        if (error) *error = "invalid JSON: " + parseErr;
+        return false;
+    }
+    return ValidateHotwordsDocument(doc, out, error);
+}
+
+bool LexiconStore::ReloadHot(bool force, std::string* error) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!force) {
+        FileStamp current = GetFileStamp(HotPath());
+        if (current == hotStamp_) return true;
+    }
+    return LoadHotLocked(error);
+}
+
+void LexiconStore::ReloadHotIfChanged() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ReloadHotIfChangedLocked();
+}
+
+void LexiconStore::ReloadHotIfChangedLocked() {
+    FileStamp current = GetFileStamp(HotPath());
+    if (current == hotStamp_) return;
+    std::string err;
+    LoadHotLocked(&err);
+}
+
+bool LexiconStore::LoadHotLocked(std::string* error) {
+    std::wstring path = HotPath();
+    FileStamp stamp = GetFileStamp(path);
+    if (!stamp.exists) {
+        // No hotword file yet: valid state, nothing to add.
+        hot_.clear();
+        hotEntryCount_ = 0;
+        hotVersion_ = 0;
+        hotUpdatedAt_.clear();
+        hotSource_.clear();
+        hotError_.clear();
+        hotStamp_ = stamp;
+        if (error) error->clear();
+        return true;
+    }
+    std::string bytes;
+    if (!ReadFileBytes(path, &bytes)) {
+        hotError_ = "hotwords load failed: cannot read " + WideToUtf8(path);
+        if (error) *error = hotError_;
+        return false;
+    }
+    if (bytes.size() >= 3 && static_cast<unsigned char>(bytes[0]) == 0xEF &&
+        static_cast<unsigned char>(bytes[1]) == 0xBB && static_cast<unsigned char>(bytes[2]) == 0xBF) {
+        bytes.erase(0, 3);
+    }
+    JsonValue doc;
+    std::string parseErr;
+    if (!JsonValue::Parse(bytes, &doc, &parseErr)) {
+        hotError_ = "hotwords load failed: invalid JSON: " + parseErr;
+        if (error) *error = hotError_;
+        return false;
+    }
+    HotwordsValidation validation;
+    std::string validationErr;
+    if (!ValidateHotwordsDocument(doc, &validation, &validationErr)) {
+        hotError_ = "hotwords load failed: " + validationErr;
+        if (error) *error = hotError_;
+        return false;
+    }
+
+    std::unordered_map<std::wstring, std::vector<HotEntry>> next;
+    size_t count = 0;
+    for (const JsonValue& item : doc.Find("entries")->Items()) {
+        std::wstring pinyin = NormalizePinyin(Utf8ToWide(JsonString(item, "pinyin")));
+        std::wstring word = Utf8ToWide(JsonString(item, "word"));
+        double weight = JsonNumber(item, "weight", 500.0);
+        if (weight < 0.0) weight = 0.0;
+        std::wstring source = Utf8ToWide(JsonString(item, "source", validation.source));
+        auto& bucket = next[pinyin];
+        bool merged = false;
+        for (HotEntry& existing : bucket) {
+            if (existing.word == word) {
+                existing.weight = std::max(existing.weight, weight);
+                merged = true;
+                break;
+            }
+        }
+        if (!merged) bucket.push_back(HotEntry{word, weight, source});
+        ++count;
+    }
+    hot_ = std::move(next);
+    hotEntryCount_ = count;
+    hotVersion_ = validation.version;
+    hotUpdatedAt_ = validation.updatedAt;
+    hotSource_ = validation.source;
+    hotError_.clear();
+    hotStamp_ = stamp;
+    if (error) error->clear();
+    return true;
+}
+
+bool LexiconStore::LoadPersonal(std::string* error) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return LoadPersonalLocked(error);
+}
+
+bool LexiconStore::LoadPersonalLocked(std::string* error) {
+    if (error) error->clear();
+    std::wstring path = PersonalPath();
+    std::string bytes;
+    if (!ReadFileBytes(path, &bytes)) {
+        personal_.clear();
+        return true;  // First run: no personal dictionary yet.
+    }
+    if (bytes.size() >= 3 && static_cast<unsigned char>(bytes[0]) == 0xEF &&
+        static_cast<unsigned char>(bytes[1]) == 0xBB && static_cast<unsigned char>(bytes[2]) == 0xBF) {
+        bytes.erase(0, 3);
+    }
+    JsonValue doc;
+    std::string parseErr;
+    if (!JsonValue::Parse(bytes, &doc, &parseErr)) {
+        personal_.clear();
+        if (error) *error = "personal.json ignored (invalid JSON: " + parseErr + ")";
+        return false;
+    }
+    const JsonValue* entries = doc.IsObject() ? doc.Find("entries") : nullptr;
+    if (!entries || !entries->IsArray()) {
+        personal_.clear();
+        if (error) *error = "personal.json ignored (missing entries array)";
+        return false;
+    }
+    std::unordered_map<std::wstring, PersonalEntry> next;
+    for (const JsonValue& item : entries->Items()) {
+        if (!item.IsObject()) continue;
+        std::wstring pinyin = NormalizePinyin(Utf8ToWide(JsonString(item, "pinyin")));
+        std::wstring word = Utf8ToWide(JsonString(item, "word"));
+        if (!IsValidNormalizedPinyin(pinyin) || word.empty()) continue;
+        double countValue = JsonNumber(item, "count", 0.0);
+        if (countValue < 1.0) continue;
+        int count = static_cast<int>(std::min<double>(countValue, kMaxPersonalCount));
+        int64_t lastUsed = static_cast<int64_t>(JsonNumber(item, "last_used", 0.0));
+        next[MakePersonalKey(pinyin, word)] = PersonalEntry{count, lastUsed};
+    }
+    personal_ = std::move(next);
+    return true;
+}
+
+bool LexiconStore::SavePersonal(std::string* error) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return SavePersonalLocked(error);
+}
+
+bool LexiconStore::SavePersonalLocked(std::string* error) {
+    if (error) error->clear();
+    JsonValue doc = JsonValue::MakeObject();
+    doc["schema"] = JsonValue(1.0);
+    doc["updated_at"] = JsonValue(Iso8601UtcNow());
+    JsonValue entries = JsonValue::MakeArray();
+    std::vector<std::pair<std::wstring, PersonalEntry>> sorted(personal_.begin(), personal_.end());
+    std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) {
+        if (a.second.count != b.second.count) return a.second.count > b.second.count;
+        if (a.second.lastUsed != b.second.lastUsed) return a.second.lastUsed > b.second.lastUsed;
+        return a.first < b.first;
+    });
+    for (const auto& kv : sorted) {
+        size_t sep = kv.first.find(kKeySeparator);
+        if (sep == std::wstring::npos) continue;
+        JsonValue item = JsonValue::MakeObject();
+        item["pinyin"] = JsonValue(WideToUtf8(kv.first.substr(0, sep)));
+        item["word"] = JsonValue(WideToUtf8(kv.first.substr(sep + 1)));
+        item["count"] = JsonValue(static_cast<double>(kv.second.count));
+        item["last_used"] = JsonValue(static_cast<double>(kv.second.lastUsed));
+        entries.Push(std::move(item));
+    }
+    doc["entries"] = std::move(entries);
+    std::wstring path = PersonalPath();
+    std::wstring text = Utf8ToWide(doc.Dump(2));
+    text.push_back(L'\n');
+    if (!AtomicWriteFile(path, text)) {
+        if (error) *error = "failed to write " + WideToUtf8(path);
+        return false;
+    }
+    return true;
+}
+
+std::vector<Candidate> LexiconStore::Query(const std::wstring& rawInput, size_t maxCandidates) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ReloadHotIfChangedLocked();
+
+    std::vector<Candidate> results;
+    std::wstring input = NormalizePinyin(rawInput);
+    if (input.empty() || maxCandidates == 0) return results;
+
+    struct Accum {
+        std::wstring word;
+        std::wstring pinyin;
+        double base = 0.0;
+        double hot = 0.0;
+        int personalCount = 0;
+        int64_t lastUsed = 0;
+    };
+    std::unordered_map<std::wstring, Accum> merged;
+    merged.reserve(64);
+
+    auto matches = [&](const std::wstring& key) {
+        return key.size() >= input.size() && key.compare(0, input.size(), input) == 0;
+    };
+    auto add = [&](const std::wstring& key, const std::wstring& word, double baseWeight, double hotWeight,
+                   int personalCount, int64_t lastUsed) {
+        std::wstring id = MakePersonalKey(key, word);
+        auto& acc = merged[id];
+        if (acc.word.empty()) {
+            acc.word = word;
+            acc.pinyin = key;
+        }
+        acc.base += baseWeight;
+        acc.hot += hotWeight;
+        if (personalCount > 0) {
+            // Personal entries are unique per (pinyin, word), so assignment is fine.
+            acc.personalCount = personalCount;
+            acc.lastUsed = lastUsed;
+        }
+    };
+
+    for (const auto& kv : base_) {
+        if (!matches(kv.first)) continue;
+        for (const BaseEntry& e : kv.second) add(kv.first, e.word, e.weight, 0.0, 0, 0);
+    }
+    for (const auto& kv : hot_) {
+        if (!matches(kv.first)) continue;
+        for (const HotEntry& e : kv.second) add(kv.first, e.word, 0.0, e.weight, 0, 0);
+    }
+    for (const auto& kv : personal_) {
+        size_t sep = kv.first.find(kKeySeparator);
+        if (sep == std::wstring::npos) continue;
+        std::wstring key = kv.first.substr(0, sep);
+        if (!matches(key)) continue;
+        add(key, kv.first.substr(sep + 1), 0.0, 0.0, kv.second.count, kv.second.lastUsed);
+    }
+
+    results.reserve(merged.size());
+    for (const auto& kv : merged) {
+        const Accum& acc = kv.second;
+        Candidate c;
+        c.word = acc.word;
+        c.pinyin = acc.pinyin;
+        c.baseWeight = acc.base;
+        c.hotWeight = acc.hot;
+        c.personalCount = acc.personalCount;
+        c.exact = (acc.pinyin.size() == input.size());
+        if (c.personalCount > 0) {
+            c.personalBoost = kPersonalWeight * std::log2(1.0 + static_cast<double>(c.personalCount));
+        }
+        const double matchAdjust = c.exact ? kExactBonus
+                                           : -kPrefixPenaltyPerChar * static_cast<double>(acc.pinyin.size() - input.size());
+        c.score = c.baseWeight + c.hotWeight + c.personalBoost + matchAdjust;
+        results.push_back(std::move(c));
+    }
+
+    std::sort(results.begin(), results.end(), [](const Candidate& a, const Candidate& b) {
+        if (a.score != b.score) return a.score > b.score;
+        if (a.exact != b.exact) return a.exact;
+        if (a.pinyin.size() != b.pinyin.size()) return a.pinyin.size() < b.pinyin.size();
+        if (a.baseWeight != b.baseWeight) return a.baseWeight > b.baseWeight;
+        return a.word < b.word;
+    });
+    if (results.size() > maxCandidates) results.resize(maxCandidates);
+    return results;
+}
+
+bool LexiconStore::RecordCommit(const std::wstring& canonicalPinyin, const std::wstring& word,
+                                std::string* error) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (error) error->clear();
+    std::wstring pinyin = NormalizePinyin(canonicalPinyin);
+    if (pinyin.empty() || word.empty()) {
+        if (error) *error = "RecordCommit: empty pinyin or word";
+        return false;
+    }
+    std::wstring key = MakePersonalKey(pinyin, word);
+    auto& entry = personal_[key];
+    if (entry.count < kMaxPersonalCount) ++entry.count;
+    entry.lastUsed = static_cast<int64_t>(UnixTimeSeconds());
+    return SavePersonalLocked(error);
+}
+
+LexiconStats LexiconStore::Stats() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    LexiconStats stats;
+    stats.baseEntries = baseEntryCount_;
+    stats.hotEntries = hotEntryCount_;
+    stats.personalEntries = personal_.size();
+    stats.hotVersion = hotVersion_;
+    stats.hotUpdatedAt = hotUpdatedAt_;
+    stats.hotSource = hotSource_;
+    stats.hotError = hotError_;
+    return stats;
+}
+
+}  // namespace yim

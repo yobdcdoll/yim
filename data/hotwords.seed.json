@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "version": 1,
+  "updated_at": "2026-12-22T00:00:00Z",
+  "source": "seed",
+  "entries": [
+    {"pinyin": "zundu", "word": "尊嘟", "weight": 900, "source": "seed"},
+    {"pinyin": "zundu", "word": "尊嘟假嘟", "weight": 950, "source": "seed"},
+    {"pinyin": "jiayou", "word": "加油", "weight": 800, "source": "seed"},
+    {"pinyin": "jiayou", "word": "家人们", "weight": 500, "source": "seed"},
+    {"pinyin": "jiarenmen", "word": "家人们", "weight": 900, "source": "seed"},
+    {"pinyin": "yyds", "word": "永远的神", "weight": 850, "source": "seed"},
+    {"pinyin": "pozhang", "word": "破防", "weight": 800, "source": "seed"},
+    {"pinyin": "shuanq", "word": "栓Q", "weight": 750, "source": "seed"},
+    {"pinyin": "juene", "word": "绝绝子", "weight": 780, "source": "seed"},
+    {"pinyin": "juejuezi", "word": "绝绝子", "weight": 900, "source": "seed"},
+    {"pinyin": "tangping", "word": "躺平", "weight": 820, "source": "seed"},
+    {"pinyin": "neijuan", "word": "内卷", "weight": 820, "source": "seed"},
+    {"pinyin": "xianxia", "word": "显眼包", "weight": 760, "source": "seed"},
+    {"pinyin": "xianyanbao", "word": "显眼包", "weight": 900, "source": "seed"},
+    {"pinyin": "zhongcao", "word": "种草", "weight": 700, "source": "seed"},
+    {"pinyin": "bale", "word": "芭比Q了", "weight": 650, "source": "seed"},
+    {"pinyin": "yinghe", "word": "硬核", "weight": 720, "source": "seed"},
+    {"pinyin": "chengshi", "word": "城市", "weight": 400, "source": "seed"},
+    {"pinyin": "chuanmei", "word": "传媒", "weight": 300, "source": "seed"}
+  ]
+}

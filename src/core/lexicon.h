@@ -1,0 +1,141 @@
+// Lexicon layer: base dictionary + incremental hotword dictionary + personal
+// frequency dictionary, with a single ranking function shared by all sources.
+//
+// Storage is plain UTF-8 JSON under the YIM data directory:
+//   base_dict.json   read-only base dictionary (installed with the app)
+//   hotwords.json    hotword snapshot written by yim_service.exe (never by the TIP)
+//   personal.json    per-user commit counts written by the TIP
+//
+// The TSF DLL only reads/writes these local files. Network updates happen in the
+// background service, which replaces hotwords.json atomically.
+#pragma once
+
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "common/json.h"
+#include "common/paths.h"
+
+namespace yim {
+
+struct Candidate {
+    std::wstring word;
+    std::wstring pinyin;  // canonical dictionary key that produced this candidate
+    double score = 0.0;
+    double baseWeight = 0.0;
+    double hotWeight = 0.0;
+    double personalBoost = 0.0;
+    int personalCount = 0;
+    bool exact = false;
+};
+
+struct LexiconStats {
+    size_t baseEntries = 0;
+    size_t hotEntries = 0;
+    size_t personalEntries = 0;
+    int hotVersion = 0;
+    std::string hotUpdatedAt;
+    std::string hotSource;
+    std::string hotError;
+};
+
+struct HotwordsValidation {
+    int version = 0;
+    std::string updatedAt;
+    std::string source;
+    size_t entryCount = 0;
+};
+
+class LexiconStore {
+public:
+    // Ranking constants (documented in README).
+    static constexpr double kExactBonus = 120.0;
+    static constexpr double kPrefixPenaltyPerChar = 12.0;
+    static constexpr double kPersonalWeight = 1000.0;
+    static constexpr size_t kDefaultMaxCandidates = 9;
+    static constexpr int kMaxPersonalCount = 1000000;
+
+    LexiconStore() = default;
+    explicit LexiconStore(const std::wstring& dataDir);
+
+    void SetDataDir(const std::wstring& dataDir);
+    const std::wstring& dataDir() const { return dataDir_; }
+
+    std::wstring BasePath() const;
+    std::wstring HotPath() const;
+    std::wstring PersonalPath() const;
+
+    // Loads base (fatal on failure), then hot and personal (non-fatal warnings are
+    // appended to *error). Returns false only if the base dictionary cannot be used.
+    bool Initialize(std::string* error = nullptr);
+
+    // Cheap stat-based reload check; safe to call at the start of every query.
+    void ReloadHotIfChanged();
+
+    bool ReloadHot(bool force = false, std::string* error = nullptr);
+    bool LoadBase(std::string* error = nullptr);
+    bool LoadPersonal(std::string* error = nullptr);
+    bool SavePersonal(std::string* error = nullptr);
+
+    // Exact and prefix lookup over all three sources, merged and ranked.
+    std::vector<Candidate> Query(const std::wstring& rawInput,
+                                 size_t maxCandidates = kDefaultMaxCandidates);
+
+    // Records a committed candidate under its canonical pinyin key and persists personal.json.
+    bool RecordCommit(const std::wstring& canonicalPinyin, const std::wstring& word,
+                      std::string* error = nullptr);
+
+    LexiconStats Stats() const;
+
+    // Normalizes user input: lowercase ASCII letters only ('a'-'z').
+    static std::wstring NormalizePinyin(const std::wstring& raw);
+
+    // Structural validation used by the service before replacing hotwords.json.
+    static bool ValidateHotwordsDocument(const JsonValue& doc, HotwordsValidation* out,
+                                         std::string* error = nullptr);
+    static bool ValidateHotwordsText(const std::string& jsonText, HotwordsValidation* out,
+                                     std::string* error = nullptr);
+
+private:
+    struct BaseEntry {
+        std::wstring word;
+        double weight = 0.0;
+    };
+    struct HotEntry {
+        std::wstring word;
+        double weight = 0.0;
+        std::wstring source;
+    };
+    struct PersonalEntry {
+        int count = 0;
+        int64_t lastUsed = 0;
+    };
+
+    bool LoadBaseLocked(std::string* error);
+    bool LoadHotLocked(std::string* error);
+    bool LoadPersonalLocked(std::string* error);
+    bool SavePersonalLocked(std::string* error);
+    void ReloadHotIfChangedLocked();
+    static std::wstring MakePersonalKey(const std::wstring& pinyin, const std::wstring& word);
+
+    mutable std::mutex mutex_;
+    std::wstring dataDir_;
+    std::unordered_map<std::wstring, std::vector<BaseEntry>> base_;
+    std::unordered_map<std::wstring, std::vector<HotEntry>> hot_;
+    std::unordered_map<std::wstring, PersonalEntry> personal_;
+
+    FileStamp baseStamp_;
+    FileStamp hotStamp_;
+    int hotVersion_ = 0;
+    std::string hotUpdatedAt_;
+    std::string hotSource_;
+    std::string hotError_;
+    size_t baseEntryCount_ = 0;
+    size_t hotEntryCount_ = 0;
+    bool baseLoaded_ = false;
+};
+
+}  // namespace yim
