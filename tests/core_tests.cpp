@@ -510,6 +510,37 @@ void TestAbbreviations(const std::wstring& tempRoot) {
     CHECK(!shei.empty());
     CHECK_EQ_W(shei[0].word, L"谁");
     CHECK(shei[0].exact);
+
+    // One-typo tolerance: missing / extra / swapped / substituted letter.
+    auto typo1 = store.Query(L"kandso");   // substitution a -> s
+    CHECK(!typo1.empty());
+    CHECK_EQ_W(typo1[0].word, L"看到");
+    auto typo2 = store.Query(L"nihaoo");   // extra letter
+    CHECK(!typo2.empty());
+    CHECK_EQ_W(typo2[0].word, L"你好");
+    CHECK(typo2[0].typo);
+    auto typo3 = store.Query(L"zhognguo");  // swapped adjacent letters
+    CHECK(!typo3.empty());
+    CHECK_EQ_W(typo3[0].word, L"中国");
+    CHECK(typo3[0].typo);
+    auto typo4 = store.Query(L"shjie");    // missing letter
+    CHECK(!typo4.empty());
+    CHECK_EQ_W(typo4[0].word, L"世界");
+    auto typo5 = store.Query(L"beijign");  // swap at the end
+    CHECK(!typo5.empty());
+    CHECK_EQ_W(typo5[0].word, L"北京");
+    CHECK(typo5[0].sentence == false);
+    // Typo tolerance inside sentences.
+    auto sTypo1 = store.Query(L"woxiangqubeijin");   // missing g in beijing
+    CHECK(!sTypo1.empty());
+    CHECK_EQ_W(sTypo1[0].word, L"我想去北京");
+    CHECK(sTypo1[0].sentence);
+    auto sTypo2 = store.Query(L"woxiangqubeijign");  // swapped g/n in beijing
+    CHECK(!sTypo2.empty());
+    CHECK_EQ_W(sTypo2[0].word, L"我想去北京");
+    auto sTypo3 = store.Query(L"jintiantianqizhenha");  // missing o in hao
+    CHECK(!sTypo3.empty());
+    CHECK_EQ_W(sTypo3[0].word, L"今天天气真好");
     // Single-word queries are unaffected by sentence conversion.
     auto single = store.Query(L"nihao");
     CHECK(!single.empty());

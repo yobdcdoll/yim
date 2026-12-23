@@ -34,6 +34,7 @@ struct Candidate {
     bool abbreviated = false;  // matched via initials / mixed full-pinyin + initials
     bool approximate = false;  // abbreviation used at least one fuzzy (inexact short) part
     bool sentence = false;     // multi-word sentence/phrase conversion candidate
+    bool typo = false;         // matched after a one-edit typo correction (missing/extra/swapped/wrong letter)
     bool rawFallback = false;  // synthesized by the TIP when no dictionary match exists
 };
 
@@ -67,6 +68,10 @@ public:
     // Per-word cost for multi-word sentence segmentation: preferring fewer/longer words
     // makes 你好+世界 beat 你+好+世界 when converting a whole pinyin sentence.
     static constexpr double kSentenceWordPenalty = 1080.0;
+    // One-typo tolerance (missing / extra / swapped / substituted letter) over common words.
+    static constexpr double kTypoPenalty = 330.0;
+    static constexpr double kSentenceTypoPenalty = 330.0;
+    static constexpr double kTypoMinWeight = 700.0;
     static constexpr double kPersonalWeight = 1000.0;
     static constexpr size_t kDefaultMaxCandidates = 9;
     static constexpr int kMaxPersonalCount = 1000000;
@@ -134,6 +139,7 @@ private:
         double weight = 0.0;
     };
     std::unordered_map<std::wstring, std::vector<SentenceWordRef>> sentenceAbbrevIndex_;
+    std::unordered_map<std::wstring, std::vector<SentenceWordRef>> sentenceTypoIndex_;
     bool sentenceAbbrevIndexBuilt_ = false;
 
     bool LoadBaseLocked(std::string* error);
@@ -144,6 +150,7 @@ private:
     // Index of frequent words by syllable initials (e.g. 什么 -> "sm") so sentences can mix
     // full pinyin with abbreviations like "nishuoshishm" -> 你说是什么.
     std::vector<Candidate> CollectSentenceWordsLocked(const std::wstring& segment);
+    std::vector<Candidate> LookupTypoWordsLocked(const std::wstring& input, double penalty);
     void EnsureSentenceAbbrevIndexLocked();
     bool LoadHotLocked(std::string* error);
     bool LoadPersonalLocked(std::string* error);

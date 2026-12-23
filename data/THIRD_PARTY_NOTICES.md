@@ -1,6 +1,6 @@
 # Third-party data notices
 
-YIM's runtime code is original. `data/base_dict.json` (481 hand-curated words) and
+YIM's runtime code is original. `data/base_dict.json` (482 hand-curated words) and
 `data/base_dict.tsv` (346,706 generated entries covering all Chinese 1–6 character
 words in the jieba dictionary) use the following open-source data sets. Only data
 files were read, transformed (tone marks stripped, pinyin syllables validated,

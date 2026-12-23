@@ -237,6 +237,7 @@ bool LexiconStore::LoadBaseLocked(std::string* error) {
     baseLoaded_ = true;
     sentenceAbbrevIndexBuilt_ = false;
     sentenceAbbrevIndex_.clear();
+    sentenceTypoIndex_.clear();
     RebuildBaseBuckets();
     return true;
 }
@@ -344,6 +345,7 @@ bool LexiconStore::LoadHotLocked(std::string* error) {
         hot_.clear();
         sentenceAbbrevIndexBuilt_ = false;
         sentenceAbbrevIndex_.clear();
+        sentenceTypoIndex_.clear();
         hotEntryCount_ = 0;
         hotVersion_ = 0;
         hotUpdatedAt_.clear();
@@ -401,6 +403,7 @@ bool LexiconStore::LoadHotLocked(std::string* error) {
     hot_ = std::move(next);
     sentenceAbbrevIndexBuilt_ = false;
     sentenceAbbrevIndex_.clear();
+    sentenceTypoIndex_.clear();
     hotEntryCount_ = count;
     hotVersion_ = validation.version;
     hotUpdatedAt_ = validation.updatedAt;
@@ -636,17 +639,20 @@ std::vector<Candidate> LexiconStore::Query(const std::wstring& rawInput, size_t 
         results.push_back(std::move(c));
     }
 
-    std::sort(results.begin(), results.end(), [](const Candidate& a, const Candidate& b) {
-        // Full-pinyin exact matches always come first; everything else (plain prefixes and
-        // abbreviation/mixed matches) competes by score, with prefixes winning ties.
+    // Full-pinyin exact matches always come first; everything else (plain prefixes,
+    // abbreviation/mixed matches and typo corrections) competes by score, with prefixes
+    // winning ties and typo corrections losing ties against normal matches.
+    auto compareCandidates = [](const Candidate& a, const Candidate& b) {
         if (a.exact != b.exact) return a.exact;
         if (a.score != b.score) return a.score > b.score;
         if (a.abbreviated != b.abbreviated) return !a.abbreviated;
         if (a.approximate != b.approximate) return !a.approximate;
+        if (a.typo != b.typo) return !a.typo;
         if (a.pinyin.size() != b.pinyin.size()) return a.pinyin.size() < b.pinyin.size();
         if (a.baseWeight != b.baseWeight) return a.baseWeight > b.baseWeight;
         return a.word < b.word;
-    });
+    };
+    std::sort(results.begin(), results.end(), compareCandidates);
     // Whole-pinyin sentence/phrase conversion: segment the input into dictionary words
     // (e.g. woxiangqubeijing -> 我想去北京, nihaoshijie -> 你好世界). Only kicks in when the
     // best segmentation has at least two words; normal single-word queries are unchanged.
@@ -670,6 +676,32 @@ std::vector<Candidate> LexiconStore::Query(const std::wstring& rawInput, size_t 
             results = std::move(combined);
         }
     }
+    // Single-word typo correction for common words: missing / extra / swapped / wrong
+    // letter (e.g. kandso -> 看到, nihaoo -> 你好, zhognguo -> 中国, shjie -> 世界).
+    // Typo candidates compete by score (penalty 330) instead of being force-prepended, so a
+    // valid prefix/abbreviation (zhongg -> 中国, nhao -> 你好, zhguo -> 中国) keeps priority.
+    if (input.size() >= 4 && input.size() <= 24 &&
+        (results.empty() || (!results[0].exact && !results[0].sentence))) {
+        std::vector<Candidate> typos = LookupTypoWordsLocked(input, kTypoPenalty);
+        if (!typos.empty()) {
+            bool added = false;
+            for (Candidate& t : typos) {
+                bool exists = false;
+                for (const Candidate& c : results) {
+                    if (c.word == t.word) {
+                        exists = true;
+                        break;
+                    }
+                }
+                if (!exists) {
+                    results.push_back(std::move(t));
+                    added = true;
+                }
+                if (results.size() >= 64) break;
+            }
+            if (added) std::sort(results.begin(), results.end(), compareCandidates);
+        }
+    }
     if (results.size() > maxCandidates) results.resize(maxCandidates);
     return results;
 }
@@ -679,8 +711,32 @@ namespace {
 // Minimum effective weight for words indexed for abbreviation matches inside sentences.
 constexpr double kSentenceAbbrevMinWeight = 700.0;
 constexpr double kSentenceAbbrevPenalty = 400.0;
-constexpr double kSentencePrefixPenalty = 100.0;
+constexpr double kSentencePrefixPenalty = 30.0;
 constexpr size_t kMaxAbbrevSegmentLen = 8;
+
+// Optimal string alignment (restricted Damerau-Levenshtein) distance; used to verify
+// one-typo candidates (insert / delete / substitute / adjacent swap).
+int DamerauLevenshtein(const std::wstring& a, const std::wstring& b) {
+    const size_t n = a.size(), m = b.size();
+    if (n == 0) return static_cast<int>(m);
+    if (m == 0) return static_cast<int>(n);
+    std::vector<int> prev2(m + 1, 0), prev(m + 1, 0), cur(m + 1, 0);
+    for (size_t j = 0; j <= m; ++j) prev[j] = static_cast<int>(j);
+    for (size_t i = 1; i <= n; ++i) {
+        cur[0] = static_cast<int>(i);
+        for (size_t j = 1; j <= m; ++j) {
+            const int cost = a[i - 1] == b[j - 1] ? 0 : 1;
+            int best = std::min(prev[j] + 1, std::min(cur[j - 1] + 1, prev[j - 1] + cost));
+            if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
+                best = std::min(best, prev2[j - 2] + 1);
+            }
+            cur[j] = best;
+        }
+        prev2 = prev;
+        prev = cur;
+    }
+    return prev[m];
+}
 
 void CollectKeyInitials(const std::wstring& key, size_t pos, std::wstring& current,
                         std::vector<std::wstring>& signatures) {
@@ -702,6 +758,7 @@ void CollectKeyInitials(const std::wstring& key, size_t pos, std::wstring& curre
 void LexiconStore::EnsureSentenceAbbrevIndexLocked() {
     if (sentenceAbbrevIndexBuilt_) return;
     sentenceAbbrevIndex_.clear();
+    sentenceTypoIndex_.clear();
     auto addWord = [&](const std::wstring& key, const std::wstring& word, double weight) {
         if (weight < kSentenceAbbrevMinWeight) return;
         if (key.empty() || !IsSegmentablePinyin(key)) return;
@@ -718,11 +775,41 @@ void LexiconStore::EnsureSentenceAbbrevIndexLocked() {
             sentenceAbbrevIndex_[sig].push_back(SentenceWordRef{key, word, weight});
         }
     };
+    auto addTypoWord = [&](const std::wstring& key, const std::wstring& word, double weight) {
+        if (weight < kTypoMinWeight || key.size() < 3) return;
+        const SentenceWordRef ref{key, word, weight};
+        auto addTo = [&](const std::wstring& bucket) {
+            if (bucket.empty()) return;
+            auto& vec = sentenceTypoIndex_[bucket];
+            for (SentenceWordRef& existing : vec) {
+                if (existing.key == key && existing.word == word) {
+                    if (weight > existing.weight) existing.weight = weight;
+                    return;
+                }
+            }
+            vec.push_back(ref);
+        };
+        addTo(key);
+        std::wstring del;
+        del.reserve(key.size() - 1);
+        for (size_t i = 0; i < key.size(); ++i) {
+            del.clear();
+            del.append(key, 0, i);
+            del.append(key, i + 1, std::wstring::npos);
+            addTo(del);
+        }
+    };
     for (const auto& kv : base_) {
-        for (const BaseEntry& e : kv.second) addWord(kv.first, e.word, e.weight);
+        for (const BaseEntry& e : kv.second) {
+            addWord(kv.first, e.word, e.weight);
+            addTypoWord(kv.first, e.word, e.weight);
+        }
     }
     for (const auto& kv : hot_) {
-        for (const HotEntry& e : kv.second) addWord(kv.first, e.word, e.weight);
+        for (const HotEntry& e : kv.second) {
+            addWord(kv.first, e.word, e.weight);
+            addTypoWord(kv.first, e.word, e.weight);
+        }
     }
     sentenceAbbrevIndexBuilt_ = true;
 }
@@ -763,12 +850,18 @@ std::vector<Candidate> LexiconStore::CollectSentenceWordsLocked(const std::wstri
         for (const HotEntry& e : hotIt->second) addWord(e.word, e.weight, false, false);
     }
     if (!words.empty()) {
-        std::sort(words.begin(), words.end(), [](const Candidate& a, const Candidate& b) {
-            if (a.score != b.score) return a.score > b.score;
-            return a.word < b.word;
-        });
-        if (words.size() > 2) words.resize(2);
-        return words;
+        double bestExact = 0.0;
+        for (const Candidate& c : words) bestExact = std::max(bestExact, c.score);
+        // Common exact words are trusted; weak/rare exact matches (e.g. 被进 for "beijin") let
+        // stronger abbreviation/typo corrections (北京) compete.
+        if (bestExact >= 900.0 || (segment.size() >= 4 && bestExact >= kTypoMinWeight)) {
+            std::sort(words.begin(), words.end(), [](const Candidate& a, const Candidate& b) {
+                if (a.score != b.score) return a.score > b.score;
+                return a.word < b.word;
+            });
+            if (words.size() > 2) words.resize(2);
+            return words;
+        }
     }
 
     if (segment.size() >= 2 && segment.size() <= kMaxAbbrevSegmentLen) {
@@ -804,12 +897,66 @@ std::vector<Candidate> LexiconStore::CollectSentenceWordsLocked(const std::wstri
         }
     }
 
+    // One-typo tolerance for full-pinyin words (e.g. beijin -> 北京, shjie -> 世界).
+    if (segment.size() >= 4) {
+        const std::vector<Candidate> typos = LookupTypoWordsLocked(segment, kSentenceTypoPenalty);
+        for (const Candidate& t : typos) addWord(t.word, t.score, false, true);
+    }
+
     std::sort(words.begin(), words.end(), [](const Candidate& a, const Candidate& b) {
         if (a.score != b.score) return a.score > b.score;
         return a.word < b.word;
     });
     if (words.size() > 2) words.resize(2);
     return words;
+}
+
+std::vector<Candidate> LexiconStore::LookupTypoWordsLocked(const std::wstring& input, double penalty) {
+    std::vector<Candidate> out;
+    if (input.size() < 4 || input.size() > 24) return out;
+    EnsureSentenceAbbrevIndexLocked();
+    auto considerBucket = [&](const std::wstring& bucket) {
+        const auto it = sentenceTypoIndex_.find(bucket);
+        if (it == sentenceTypoIndex_.end()) return;
+        for (const SentenceWordRef& ref : it->second) {
+            if (DamerauLevenshtein(input, ref.key) != 1) continue;
+            const double score = ref.weight - penalty;
+            Candidate* existing = nullptr;
+            for (Candidate& c : out) {
+                if (c.word == ref.word) {
+                    existing = &c;
+                    break;
+                }
+            }
+            if (existing) {
+                if (score > existing->score) {
+                    existing->score = score;
+                    existing->pinyin = ref.key;
+                    existing->baseWeight = ref.weight;
+                }
+            } else {
+                Candidate c;
+                c.word = ref.word;
+                c.pinyin = ref.key;
+                c.score = score;
+                c.baseWeight = ref.weight;
+                c.typo = true;
+                c.approximate = true;
+                out.push_back(std::move(c));
+            }
+        }
+    };
+    considerBucket(input);
+    for (size_t i = 0; i < input.size(); ++i) {
+        std::wstring del = input.substr(0, i) + input.substr(i + 1);
+        if (del.size() >= 3) considerBucket(del);
+    }
+    std::sort(out.begin(), out.end(), [](const Candidate& a, const Candidate& b) {
+        if (a.score != b.score) return a.score > b.score;
+        if (a.pinyin.size() != b.pinyin.size()) return a.pinyin.size() < b.pinyin.size();
+        return a.word < b.word;
+    });
+    return out;
 }
 
 std::vector<Candidate> LexiconStore::BuildSentenceCandidatesLocked(const std::wstring& input, size_t maxSentences) {

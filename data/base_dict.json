@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "YIM Base Dictionary",
-  "version": 8,
+  "version": 9,
   "source": "hand-curated core words (generated common words live in base_dict.tsv)",
   "entries": [
     {"pinyin":"ni","word":"你","weight":1000},
@@ -483,6 +483,7 @@
     {"pinyin":"bukeqi","word":"不客气","weight":950},
     {"pinyin":"xiang","word":"想","weight":1000},
     {"pinyin":"qi","word":"起","weight":1000},
-    {"pinyin":"shei","word":"谁","weight":950}
+    {"pinyin":"shei","word":"谁","weight":950},
+    {"pinyin":"beijing","word":"北京","weight":1000}
   ]
 }
