@@ -128,12 +128,23 @@ private:
         int count = 0;
         int64_t lastUsed = 0;
     };
+    struct SentenceWordRef {
+        std::wstring key;
+        std::wstring word;
+        double weight = 0.0;
+    };
+    std::unordered_map<std::wstring, std::vector<SentenceWordRef>> sentenceAbbrevIndex_;
+    bool sentenceAbbrevIndexBuilt_ = false;
 
     bool LoadBaseLocked(std::string* error);
     void RebuildBaseBuckets();
     void ReloadBaseIfChangedLocked();
     // Multi-word sentence/phrase conversion over the full dictionary (full pinyin input).
     std::vector<Candidate> BuildSentenceCandidatesLocked(const std::wstring& input, size_t maxSentences);
+    // Index of frequent words by syllable initials (e.g. 什么 -> "sm") so sentences can mix
+    // full pinyin with abbreviations like "nishuoshishm" -> 你说是什么.
+    std::vector<Candidate> CollectSentenceWordsLocked(const std::wstring& segment);
+    void EnsureSentenceAbbrevIndexLocked();
     bool LoadHotLocked(std::string* error);
     bool LoadPersonalLocked(std::string* error);
     bool SavePersonalLocked(std::string* error);

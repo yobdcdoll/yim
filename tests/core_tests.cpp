@@ -492,6 +492,15 @@ void TestAbbreviations(const std::wstring& tempRoot) {
     auto s6 = store.Query(L"womenyiqiqu");
     CHECK(!s6.empty());
     CHECK_EQ_W(s6[0].word, L"我们一起去");
+    // Sentences may mix full pinyin and abbreviations (shm = 什么, shen+me initials).
+    auto sMix = store.Query(L"nishuoshishm");
+    CHECK(!sMix.empty());
+    CHECK_EQ_W(sMix[0].word, L"你说是什么");
+    CHECK(sMix[0].sentence);
+    auto sMix2 = store.Query(L"womenzoule");
+    CHECK(!sMix2.empty());
+    CHECK_EQ_W(sMix2[0].word, L"我们走了");
+    CHECK(sMix2[0].sentence);
     // Single-word queries are unaffected by sentence conversion.
     auto single = store.Query(L"nihao");
     CHECK(!single.empty());

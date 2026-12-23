@@ -235,6 +235,8 @@ bool LexiconStore::LoadBaseLocked(std::string* error) {
     baseStamp_ = GetFileStamp(path);
     baseTsvStamp_ = GetFileStamp(tsvPath);
     baseLoaded_ = true;
+    sentenceAbbrevIndexBuilt_ = false;
+    sentenceAbbrevIndex_.clear();
     RebuildBaseBuckets();
     return true;
 }
@@ -340,6 +342,8 @@ bool LexiconStore::LoadHotLocked(std::string* error) {
     if (!stamp.exists) {
         // No hotword file yet: valid state, nothing to add.
         hot_.clear();
+        sentenceAbbrevIndexBuilt_ = false;
+        sentenceAbbrevIndex_.clear();
         hotEntryCount_ = 0;
         hotVersion_ = 0;
         hotUpdatedAt_.clear();
@@ -395,6 +399,8 @@ bool LexiconStore::LoadHotLocked(std::string* error) {
         ++count;
     }
     hot_ = std::move(next);
+    sentenceAbbrevIndexBuilt_ = false;
+    sentenceAbbrevIndex_.clear();
     hotEntryCount_ = count;
     hotVersion_ = validation.version;
     hotUpdatedAt_ = validation.updatedAt;
@@ -668,6 +674,133 @@ std::vector<Candidate> LexiconStore::Query(const std::wstring& rawInput, size_t 
     return results;
 }
 
+namespace {
+
+// Minimum effective weight for words indexed for abbreviation matches inside sentences.
+constexpr double kSentenceAbbrevMinWeight = 700.0;
+constexpr double kSentenceAbbrevPenalty = 400.0;
+constexpr size_t kMaxAbbrevSegmentLen = 8;
+
+void CollectKeyInitials(const std::wstring& key, size_t pos, std::wstring& current,
+                        std::vector<std::wstring>& signatures) {
+    if (pos == key.size()) {
+        if (!current.empty()) signatures.push_back(current);
+        return;
+    }
+    const size_t maxLen = std::min<size_t>(6, key.size() - pos);
+    for (size_t len = 1; len <= maxLen; ++len) {
+        if (!IsPinyinSyllable(key.substr(pos, len))) continue;
+        current.push_back(key[pos]);
+        CollectKeyInitials(key, pos + len, current, signatures);
+        current.pop_back();
+    }
+}
+
+}  // namespace
+
+void LexiconStore::EnsureSentenceAbbrevIndexLocked() {
+    if (sentenceAbbrevIndexBuilt_) return;
+    sentenceAbbrevIndex_.clear();
+    auto addWord = [&](const std::wstring& key, const std::wstring& word, double weight) {
+        if (weight < kSentenceAbbrevMinWeight) return;
+        if (key.size() < 2 || !IsSegmentablePinyin(key)) return;
+        std::vector<std::wstring> signatures;
+        std::wstring current;
+        CollectKeyInitials(key, 0, current, signatures);
+        if (signatures.empty()) return;
+        std::sort(signatures.begin(), signatures.end());
+        signatures.erase(std::unique(signatures.begin(), signatures.end()), signatures.end());
+        for (const std::wstring& sig : signatures) {
+            // Single-syllable words are handled by the exact/prefix paths.
+            if (sig.size() < 2) continue;
+            sentenceAbbrevIndex_[sig].push_back(SentenceWordRef{key, word, weight});
+        }
+    };
+    for (const auto& kv : base_) {
+        for (const BaseEntry& e : kv.second) addWord(kv.first, e.word, e.weight);
+    }
+    for (const auto& kv : hot_) {
+        for (const HotEntry& e : kv.second) addWord(kv.first, e.word, e.weight);
+    }
+    sentenceAbbrevIndexBuilt_ = true;
+}
+
+std::vector<Candidate> LexiconStore::CollectSentenceWordsLocked(const std::wstring& segment) {
+    // Word options for one segment of sentence input (Candidate.word / .score = effective
+    // weight): exact full-pinyin keys first, otherwise initials/mixed abbreviations from
+    // the frequent-word index (e.g. shm -> 什么 shenme, sh+m).
+    std::vector<Candidate> words;
+    if (segment.empty()) return words;
+
+    auto addWord = [&](const std::wstring& word, double weight, bool abbreviated, bool approximate) {
+        for (Candidate& existing : words) {
+            if (existing.word == word) {
+                if (weight > existing.score) {
+                    existing.score = weight;
+                    existing.abbreviated = abbreviated;
+                    existing.approximate = approximate;
+                }
+                return;
+            }
+        }
+        Candidate c;
+        c.word = word;
+        c.pinyin = segment;
+        c.score = weight;
+        c.abbreviated = abbreviated;
+        c.approximate = approximate;
+        words.push_back(std::move(c));
+    };
+
+    const auto baseIt = base_.find(segment);
+    if (baseIt != base_.end()) {
+        for (const BaseEntry& e : baseIt->second) addWord(e.word, e.weight, false, false);
+    }
+    const auto hotIt = hot_.find(segment);
+    if (hotIt != hot_.end()) {
+        for (const HotEntry& e : hotIt->second) addWord(e.word, e.weight, false, false);
+    }
+    if (!words.empty()) {
+        std::sort(words.begin(), words.end(), [](const Candidate& a, const Candidate& b) {
+            if (a.score != b.score) return a.score > b.score;
+            return a.word < b.word;
+        });
+        if (words.size() > 2) words.resize(2);
+        return words;
+    }
+
+    if (segment.size() >= 2 && segment.size() <= kMaxAbbrevSegmentLen) {
+        EnsureSentenceAbbrevIndexLocked();
+        const size_t tailBits = segment.size() - 1;
+        const uint64_t combos = uint64_t{1} << tailBits;
+        for (uint64_t mask = 1; mask < combos; ++mask) {
+            std::wstring sig;
+            sig.push_back(segment[0]);
+            for (size_t bit = 0; bit < tailBits; ++bit) {
+                if (mask & (uint64_t{1} << bit)) sig.push_back(segment[bit + 1]);
+            }
+            if (sig.size() < 2) continue;
+            const auto idxIt = sentenceAbbrevIndex_.find(sig);
+            if (idxIt == sentenceAbbrevIndex_.end()) continue;
+            for (const SentenceWordRef& ref : idxIt->second) {
+                const int fuzzyParts = MatchPinyinAbbreviationFuzzy(ref.key, segment);
+                if (fuzzyParts < 0) continue;
+                // Abbreviations inside a sentence are penalised more than standalone ones so
+                // full-pinyin segmentations win when they exist; fuzzy parts cost extra.
+                const double weight = ref.weight - kSentenceAbbrevPenalty - kFuzzyPartPenalty * fuzzyParts;
+                addWord(ref.word, weight, true, fuzzyParts > 0);
+            }
+        }
+    }
+
+    std::sort(words.begin(), words.end(), [](const Candidate& a, const Candidate& b) {
+        if (a.score != b.score) return a.score > b.score;
+        return a.word < b.word;
+    });
+    if (words.size() > 2) words.resize(2);
+    return words;
+}
+
 std::vector<Candidate> LexiconStore::BuildSentenceCandidatesLocked(const std::wstring& input, size_t maxSentences) {
     std::vector<Candidate> sentences;
     if (input.size() < 4 || maxSentences == 0) return sentences;
@@ -676,11 +809,12 @@ std::vector<Candidate> LexiconStore::BuildSentenceCandidatesLocked(const std::ws
         double score = 0.0;
         std::wstring text;
         int words = 0;
+        int fullWords = 0;
     };
     constexpr size_t kMaxPathsPerPos = 3;
     const size_t n = input.size();
     std::vector<std::vector<Path>> best(n + 1);
-    best[0].push_back(Path{0.0, std::wstring(), 0});
+    best[0].push_back(Path{0.0, std::wstring(), 0, 0});
 
     auto insertPath = [&](std::vector<Path>& list, Path&& candidate) {
         for (Path& existing : list) {
@@ -692,62 +826,30 @@ std::vector<Candidate> LexiconStore::BuildSentenceCandidatesLocked(const std::ws
         list.push_back(std::move(candidate));
         std::sort(list.begin(), list.end(), [](const Path& a, const Path& b) {
             if (a.score != b.score) return a.score > b.score;
+            if (a.fullWords != b.fullWords) return a.fullWords > b.fullWords;
             if (a.words != b.words) return a.words < b.words;
             return a.text < b.text;
         });
         if (list.size() > kMaxPathsPerPos) list.resize(kMaxPathsPerPos);
     };
 
-    struct WordOpt {
-        const std::wstring* word = nullptr;
-        double weight = 0.0;
-    };
-
     for (size_t pos = 0; pos < n; ++pos) {
         if (best[pos].empty()) continue;
-        std::wstring key;
-        key.reserve(n - pos);
-        for (size_t end = pos + 1; end <= n; ++end) {
-            key.push_back(input[end - 1]);
-            WordOpt opts[8];
-            int optCount = 0;
-            auto considerWord = [&](const std::wstring& w, double weight) {
-                for (int i = 0; i < optCount; ++i) {
-                    if (*opts[i].word == w) {
-                        if (weight > opts[i].weight) opts[i].weight = weight;
-                        return;
-                    }
-                }
-                if (optCount < 8) {
-                    opts[optCount++] = WordOpt{&w, weight};
-                    return;
-                }
-                int minIdx = 0;
-                for (int i = 1; i < optCount; ++i) {
-                    if (opts[i].weight < opts[minIdx].weight) minIdx = i;
-                }
-                if (weight > opts[minIdx].weight) opts[minIdx] = WordOpt{&w, weight};
-            };
-            const auto baseIt = base_.find(key);
-            if (baseIt != base_.end()) {
-                for (const BaseEntry& e : baseIt->second) considerWord(e.word, e.weight);
-            }
-            const auto hotIt = hot_.find(key);
-            if (hotIt != hot_.end()) {
-                for (const HotEntry& e : hotIt->second) considerWord(e.word, e.weight);
-            }
-            if (optCount == 0) continue;
-            std::sort(opts, opts + optCount,
-                      [](const WordOpt& a, const WordOpt& b) { return a.weight > b.weight; });
-            if (optCount > 2) optCount = 2;
-
+        std::wstring segment;
+        segment.reserve(std::min<size_t>(n - pos, 24));
+        const size_t maxEnd = std::min(n, pos + 24);
+        for (size_t end = pos + 1; end <= maxEnd; ++end) {
+            segment.push_back(input[end - 1]);
+            std::vector<Candidate> wordOptions = CollectSentenceWordsLocked(segment);
+            if (wordOptions.empty()) continue;
             for (const Path& path : best[pos]) {
-                for (int oi = 0; oi < optCount; ++oi) {
+                for (const Candidate& option : wordOptions) {
                     Path next;
-                    next.score = path.score + opts[oi].weight - kSentenceWordPenalty;
+                    next.score = path.score + option.score - kSentenceWordPenalty;
                     next.words = path.words + 1;
+                    next.fullWords = path.fullWords + (option.abbreviated ? 0 : 1);
                     next.text = path.text;
-                    next.text += *opts[oi].word;
+                    next.text += option.word;
                     insertPath(best[end], std::move(next));
                 }
             }
@@ -755,10 +857,11 @@ std::vector<Candidate> LexiconStore::BuildSentenceCandidatesLocked(const std::ws
     }
 
     if (best[n].empty()) return sentences;
-    // If one dictionary word covers the whole input, the normal exact-match path handles it.
     if (best[n][0].words < 2) return sentences;
     for (const Path& path : best[n]) {
-        if (path.words < 2) continue;
+        // Require real full-pinyin words in the sentence (not just a chain of loose
+        // abbreviations): keeps English/gibberish like citywalk from turning into Chinese.
+        if (path.words < 2 || path.fullWords < 2) continue;
         Candidate c;
         c.word = path.text;
         c.pinyin = input;
