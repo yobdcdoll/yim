@@ -361,8 +361,13 @@ void TestPinyinMatching() {
     CHECK(MatchPinyinAbbreviation(L"fangan", L"fga"));  // [fan, ga]
     CHECK(MatchPinyinAbbreviation(L"xian", L"xa"));     // [xi, an]
     CHECK(MatchPinyinAbbreviation(L"yyds", L"yyds"));   // single-letter fallback
+    // Short inexact parts: "ju" loosely matches jia/jin (fuzzy), "juan" stays strict.
+    CHECK(MatchPinyinAbbreviationFuzzy(L"jiaru", L"juru") == 1);
+    CHECK(MatchPinyinAbbreviationFuzzy(L"juanru", L"juru") == 0);
+    CHECK(MatchPinyinAbbreviationFuzzy(L"juren", L"juru") == 1);
+    CHECK(MatchPinyinAbbreviationFuzzy(L"jing", L"juru") == -1);  // no fuzzy match for single-syllable keys
+    CHECK(MatchPinyinAbbreviation(L"nihao", L"nhx"));             // hx loosely matches hao
     CHECK(!MatchPinyinAbbreviation(L"zhongguo", L"xx"));
-    CHECK(!MatchPinyinAbbreviation(L"nihao", L"nhx"));
     CHECK(!MatchPinyinAbbreviation(L"nihao", L"zz"));
 }
 
@@ -431,6 +436,24 @@ void TestAbbreviations(const std::wstring& tempRoot) {
     CHECK(ContainsWord(yh, L"银行"));
     auto yy = store.Query(L"yy");
     CHECK(ContainsWord(yy, L"音乐"));
+    // "juru" mixes an inexact short part (ju) with ru: 进入, 加入, 假如, 介入, 卷入 ...
+    // (fuzzy tolerance, not just the single strict match 卷入 juan+ru).
+    auto juru = store.Query(L"juru", 50);
+    CHECK(juru.size() >= 5);
+    CHECK(!juru[0].exact);
+    CHECK(ContainsWord(juru, L"加入"));
+    CHECK(ContainsWord(juru, L"进入"));
+    CHECK(ContainsWord(juru, L"假如"));
+    CHECK(ContainsWord(juru, L"介入"));
+    CHECK(ContainsWord(juru, L"卷入"));
+    bool jiaruApproximate = false;
+    bool juanruStrict = false;
+    for (const Candidate& c : juru) {
+        if (c.word == L"加入" && c.abbreviated && c.approximate) jiaruApproximate = true;
+        if (c.word == L"卷入" && c.abbreviated && !c.approximate) juanruStrict = true;
+    }
+    CHECK(jiaruApproximate);
+    CHECK(juanruStrict);
 
     // Mixed full pinyin + initials.
     auto weism = store.Query(L"weism");
@@ -501,9 +524,24 @@ void TestAbbreviations(const std::wstring& tempRoot) {
     CHECK_EQ_W(shuanq[0].word, L"栓Q");
     CHECK(shuanq[0].exact);
 
-    // No accidental matches.
-    CHECK(store.Query(L"abc").empty());
+    // No syllable starts with "v", so this cannot match even with fuzzy tolerance.
+    CHECK(store.Query(L"vvv").empty());
     CHECK(store.Query(L"qqqqqq").empty());
+
+    // Personal frequency must not let a loose/fuzzy match jump ahead of a precise abbreviation.
+    // ("nhm" -> 你好吗 strictly; 你好 only matches approximately.)
+    CHECK(store.RecordCommit(L"nihao", L"你好"));
+    CHECK(store.RecordCommit(L"nihao", L"你好"));
+    auto nhmAfter = store.Query(L"nhm");
+    CHECK(!nhmAfter.empty());
+    CHECK_EQ_W(nhmAfter[0].word, L"你好吗");
+    bool fuzzyNotBoosted = false;
+    for (const Candidate& c : nhmAfter) {
+        if (c.word == L"你好" && c.approximate) {
+            fuzzyNotBoosted = (c.personalBoost == 0.0);
+        }
+    }
+    CHECK(fuzzyNotBoosted);
 }
 
 void TestMissingBase(const std::wstring& tempRoot) {

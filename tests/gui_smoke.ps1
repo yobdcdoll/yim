@@ -431,15 +431,15 @@ try {
   Check "abbrev-bzd-zd-hotwords" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮你好十你zhongguo使节我们，。；：！（）" + $quotes + "《》？,.;，为什么你好你好为什么你好吗中国中国不知道知道尊嘟假嘟芭比Q了")
 
   # 17. Unknown input still shows a candidate bar with the raw letters as the only item
-  [NativeInput]::TypeAscii("zzzzz")
+  [NativeInput]::TypeAscii("vvvvv")
   Start-Sleep -Milliseconds 500
   Save-Shot (Join-Path $ArtifactDir "shot_raw_fallback.png")
   [NativeInput]::Tap(0x20)
   Start-Sleep -Milliseconds 450
-  Check "raw-fallback-space" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮你好十你zhongguo使节我们，。；：！（）" + $quotes + "《》？,.;，为什么你好你好为什么你好吗中国中国不知道知道尊嘟假嘟芭比Q了zzzzz")
+  Check "raw-fallback-space" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮你好十你zhongguo使节我们，。；：！（）" + $quotes + "《》？,.;，为什么你好你好为什么你好吗中国中国不知道知道尊嘟假嘟芭比Q了vvvvv")
 
   # 18. "sm" now yields many candidates (large common-word dictionary); Esc cancels cleanly
-  $textBase = "你好世界拟好abczhonggo提个建议品饮品饮你好十你zhongguo使节我们，。；：！（）" + $quotes + "《》？,.;，为什么你好你好为什么你好吗中国中国不知道知道尊嘟假嘟芭比Q了zzzzz"
+  $textBase = "你好世界拟好abczhonggo提个建议品饮品饮你好十你zhongguo使节我们，。；：！（）" + $quotes + "《》？,.;，为什么你好你好为什么你好吗中国中国不知道知道尊嘟假嘟芭比Q了vvvvv"
   [NativeInput]::TypeAscii("sm")
   Start-Sleep -Milliseconds 500
   Save-Shot (Join-Path $ArtifactDir "shot_sm.png")

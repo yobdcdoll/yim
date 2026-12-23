@@ -29,4 +29,10 @@ bool IsSegmentablePinyin(const std::wstring& pinyin);
 // Caller has already excluded exact and plain-prefix matches; `input` is lowercase a-z.
 bool MatchPinyinAbbreviation(const std::wstring& key, const std::wstring& input);
 
+// As above, but also tolerates a short (<= 2 letters) part that starts with the syllable's
+// initial while differing in later letters (e.g. "juru" -> 进入 jinru / 加入 jiaru /
+// 假如 jiaru / 卷入 juanru / 介入 jieru). Returns the minimum number of such fuzzy parts
+// (0 = strict initials/mixed match), or -1 when the key does not match at all.
+int MatchPinyinAbbreviationFuzzy(const std::wstring& key, const std::wstring& input);
+
 }  // namespace yim

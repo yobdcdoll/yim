@@ -55,26 +55,31 @@ bool IsSegmentablePinyin(const std::wstring& pinyin) {
     return reachable[n] != 0;
 }
 
-bool MatchPinyinAbbreviation(const std::wstring& key, const std::wstring& input) {
+int MatchPinyinAbbreviationFuzzy(const std::wstring& key, const std::wstring& input) {
     const size_t kn = key.size();
     const size_t in = input.size();
-    if (kn == 0 || in == 0 || in > kn) return false;
+    if (kn == 0 || in == 0 || in > kn) return -1;
+    // Every match form (exact, prefix, initials, fuzzy) starts with the same first letter.
+    if (key[0] != input[0]) return -1;
 
     // Non-pinyin dictionary keys (e.g. hotword "yyds") are treated as a run of
     // single-letter syllables so their full spelling (and prefixes) still work.
     const bool allowSingleLetters = !IsSegmentablePinyin(key);
+    const bool singleToken = IsSyllableAt(key, 0, kn) || (allowSingleLetters && kn == 1);
+    constexpr size_t kMaxFuzzyPartLen = 2;
 
-    std::vector<int8_t> memo((kn + 1) * (in + 1), -1);
+    // memo[(kp, ip)] = min fuzzy parts from this state to the end; -2 = unknown, -1 = impossible.
+    std::vector<int8_t> memo((kn + 1) * (in + 1), -2);
     auto indexOf = [in](size_t kp, size_t ip) { return kp * (in + 1) + ip; };
 
-    std::function<bool(size_t, size_t)> dfs = [&](size_t kp, size_t ip) -> bool {
-        if (kp == kn) return ip == in;
-        if (ip == in) return false;
+    std::function<int(size_t, size_t)> dfs = [&](size_t kp, size_t ip) -> int {
+        if (kp == kn) return ip == in ? 0 : -1;
+        if (ip == in) return -1;
         // Every remaining syllable consumes at least one key char and one input char.
-        if (in - ip > kn - kp) return false;
+        if (in - ip > kn - kp) return -1;
         int8_t& cached = memo[indexOf(kp, ip)];
-        if (cached != -1) return cached != 0;
-        cached = 0;
+        if (cached != -2) return cached;
+        int best = -1;
 
         const size_t maxLen = std::min(kMaxSyllableLen, kn - kp);
         for (size_t len = 1; len <= maxLen; ++len) {
@@ -82,17 +87,29 @@ bool MatchPinyinAbbreviation(const std::wstring& key, const std::wstring& input)
             if (!validToken) continue;
             const size_t maxPart = std::min(len, in - ip);
             for (size_t part = 1; part <= maxPart; ++part) {
-                // The input part must be a prefix of this syllable.
-                if (key.compare(kp, part, input, ip, part) != 0) continue;
-                if (dfs(kp + len, ip + part)) {
-                    cached = 1;
-                    return true;
+                // Strict: the input part is a prefix of this syllable.
+                bool strict = key.compare(kp, part, input, ip, part) == 0;
+                if (!strict) {
+                    // Fuzzy: a short part (at most 2 letters) whose initial matches the
+                    // syllable's initial, tolerating an inexact second letter (ju -> jia/jin).
+                    // Never applied to single-syllable keys: otherwise "sm" would match every
+                    // s-initial single character instead of the s+m initials candidates.
+                    if (singleToken || key[kp] != input[ip] || part > kMaxFuzzyPartLen) continue;
                 }
+                const int sub = dfs(kp + len, ip + part);
+                if (sub < 0) continue;
+                const int cost = sub + (strict ? 0 : 1);
+                if (best < 0 || cost < best) best = cost;
             }
         }
-        return false;
+        cached = static_cast<int8_t>(best);
+        return best;
     };
     return dfs(0, 0);
+}
+
+bool MatchPinyinAbbreviation(const std::wstring& key, const std::wstring& input) {
+    return MatchPinyinAbbreviationFuzzy(key, input) >= 0;
 }
 
 }  // namespace yim

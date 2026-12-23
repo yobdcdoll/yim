@@ -14,7 +14,7 @@ YIM 是一个从零开发的 Windows x64 TSF（Text Services Framework）中文�
 - **内联组合（Inline Composition）**：输入的拼音字母通过 TSF composition 直接显示在宿主应用光标处（见上图 `ni`），而不是只显示在候选窗里。
 - **横向候选栏**：无焦点弹出窗（`WS_EX_NOACTIVATE`），每页 5 个候选，选中项高亮，多页时右侧显示 `‹ 页码/总页数 ›`；不会抢走宿主窗口焦点。
 - **微软拼音风格的操作**：空格/数字选词、上下键移动高亮、PageUp/PageDown（以及 `-`/`=`）翻页、回车上屏原始字母、退格编辑、Esc 取消、轻按 Shift 切换中英文、Ctrl+Space 切换中英文、Ctrl+. 切换中英文标点、中文全角标点（含成对引号开合）。
-- **全拼、缩写、混合输入统一支持**：同一个候选引擎同时支持全拼（`weishenme` / `nihao` / `zhongguo`）、纯首字母缩写（`wsm` / `nh` / `zhg` / `zg` / `bzd` / `zdjd`）以及两者混合（`nhao`、`weism`、`zhguo`、`nhma`、`zhongg`）；按音节前缀做动态规划匹配，能自动处理多音节切分歧义（如 `xian` = `xian` 或 `xi+an`、`fangan` = `fan+gan` 或 `fang+an`）。
+- **全拼、缩写、混合输入统一支持**：同一个候选引擎同时支持全拼（`weishenme` / `nihao` / `zhongguo`）、纯首字母缩写（`wsm` / `nh` / `zhg` / `zg` / `bzd` / `zdjd`）以及两者混合（`nhao`、`weism`、`zhguo`、`nhma`、`zhongg`）；按音节前缀做动态规划匹配，能自动处理多音节切分歧义（如 `xian` = `xian` 或 `xi+an`、`fangan` = `fan+gan` 或 `fang+an`）；对长度 ≤2 的输入段支持近似容错（如 `juru` → 进入/加入/假如/卷入/介入/近日…，不再只剩一个候选）。
 - **本地词库层 + 候选排序**：基础词典（`base_dict.json`，**18,952 条**：477 条人工整理 + 18,475 条由 jieba 词频与 pypinyin/pinyin-pro 读音数据生成，来源与许可证见 `data/THIRD_PARTY_NOTICES.md`）、热词增量快照（`hotwords.json`，由后台服务原子替换）、个人词频（`personal.json`，记录上屏词及次数）。全拼精确匹配优先；其余普通前缀匹配与缩写/混合匹配按分数统一排序（缩写仅比同权重前缀低 40 分），个人词频会实时提升候选排序，跨进程重启后仍然生效。
 - **未知输入始终有候选栏**：没有任何词典/缩写命中时，候选栏显示原始字母作为唯一候选（如 `1 zzzzz`），空格/回车直接上屏字母且不写入个人词库。
 - **独立后台服务 `yim_service.exe`**：轮询本地文件或 HTTP(S) 热词源，校验后原子写入 `hotwords.json`；通过命名管道 `\\.\pipe\yim_service_v1` 提供 `ping/status/refresh/shutdown` IPC。**WinHTTP 联网只存在于这个 exe 中**。
@@ -102,7 +102,7 @@ D:\workspace\yim
 │  └─ tools/
 │     └─ yim_tipctl.cpp            # list/info/activate/deactivate/enable/disable Profile 工具
 └─ tests/
-   ├─ core_tests.cpp               # 243 项断言：JSON、校验、排序、缩写/混合、词库覆盖、个人词库、热词热加载
+   ├─ core_tests.cpp               # 261 项断言：JSON、校验、排序、缩写/混合/近似容错、词库覆盖、个人词库、热词热加载
    └─ gui_smoke.ps1                # 记事本端到端冒烟（SendInput + UIAutomation）
 ```
 
@@ -246,6 +246,7 @@ powershell -ExecutionPolicy Bypass -File scripts\unregister.ps1 -RemoveFiles   #
     - 混合：`nhao` → 你好（首字母 + 全拼），`weism` → 为什么（全拼 + 首字母 + 首字母），`zhguo` → 中国，`zhongg` → 中国（全拼前缀，微软式渐进输入）。
     - 输入 `zzzzz` 等无匹配内容时，候选栏仍会弹出 `1 zzzzz`，空格/回车按原始字母上屏。
     - 缩写/混合与全拼共用候选排序：如 `sh` 同时有全拼前缀（是/时/…）和缩写（上海 shanghai、时候 shihou），按权重统一排序；`nh` 下「你好」通常排第一，`拟好`、`泥号` 也可见。
+    - 近似容错：`juru` 不会只剩一个候选，而是给出 `进入`、`近日`、`加入`、`竟然`、`金融`、`居然`、`假如`、`卷入`、`介入`… 等多页候选（`ju` 作为 2 字母短段容错匹配 `jia`/`jin`/`jie` 等，`ru` 匹配 `ru`/`ran`/`ren` 等；严格匹配的 `卷入 juan+ru` 仍保留）。
 12. 大词库效果：输入 `kandao` → `看到`；输入 `sm` → 第 1 页 `1 什么 2 甚么 3 说明 4 生命 5 上面`，右侧显示 `‹ 1/10 ›`，可继续翻页查看 `神秘`、`数码`、`扫描`、`睡眠` 等候选；输入 `yh`/`yy` 可看到 `银行`/`音乐`。
 13. PrtSc 与焦点丢失：组合 `kandao` 时按 `PrtSc`，Windows 11 截图浮层会抢焦点（TSF 无法阻止系统级截图钩子），YIM 会在组合被外部终止时把当前高亮候选「看到」提交进文档，不会把原始拼音 `kandao` 留在文档里；关闭浮层后即可继续输入。若在 Windows 设置中关闭“使用 PrtSc 键打开截图工具”，组合中的 PrtSc 会被 YIM 吞掉，组合与候选栏保持不中断（截图可在上屏后再按）。在组合中切换窗口或点击别处，同样按“提交当前高亮候选”处理。
 
@@ -304,19 +305,20 @@ powershell -ExecutionPolicy Bypass -File scripts\unregister.ps1 -RemoveFiles   #
 | 精确 `exact` | `key == input` | `nihao`→你好；`weishenme`→为什么；`zhongguo`→中国 |
 | 普通前缀 `prefix` | `key` 以 `input` 开头（可能停在音节中间） | `n` / `ni` / `nih`→你好；`zhongg`→中国 |
 | 缩写/混合 `abbreviation` | 存在一种音节分割，使 `input` 可拆成「每个音节一个非空前缀」；每个输入段可以是该音节的任意长度前缀（1 个字母即首字母，全部字母即全拼） | `nh`（n+h）、`nhao`（n+hao）、`weism`（wei+s+m）、`zhg`（zh+g）、`zg`（z+g）、`bzd`（b+z+d）、`zdjd`（z+d+j+d）、`bbql`（b+b+q+l） |
-| 不匹配 | 以上都不是 | `abc`、`zzzzz`（候选栏回退为原始字母候选） |
+| 近似缩写（容错） | 在缩写/混合规则下，允许长度 ≤2 的输入段与音节**首字母相同但第二字母不同**（fuzzy part）；单音节词条不启用模糊；DP 取 fuzzy 段数最少的切分 | `juru` → 进入（`ju`≈jin + `ru`）、加入（`ju`≈jia + `ru`）、假如、介入、甚至 `ru`≈ren 的巨人/居然；`卷入`（`ju` 是 juan 的真前缀）为严格匹配 |
+| 不匹配 | 以上都不是 | `vvvvv`（没有音节以 v 开头；候选栏回退为原始字母候选） |
 
   - 若一个词条同时满足「普通前缀」和「缩写」（如 `sh` 之于 `shanghai` 上海、`shihou` 时候），取调整分更高的一种；`sh` 对上海/时候按缩写（-40）优于普通前缀（-12×6=-72）。
   - 非纯拼音的热词键（如 `yyds`、`shuanq`、`babiqle`、`citywalk`）整体无法按音节切分时，退化为逐字母音节，保证完整拼写仍可精确/前缀命中，`shuanq` 还能按 `shuan+q` 匹配 `sq`。
   - 同 `(pinyin, word)` 合并基础/热词/个人三类权重。
 
-- **排序规则**：全拼精确匹配（`exact`）整体排在所有非精确匹配之前；其余候选（普通前缀与缩写/混合）按分数统一降序，同分时普通前缀优先于缩写：
+- **排序规则**：全拼精确匹配（`exact`）整体排在所有非精确匹配之前；其余候选（普通前缀、严格缩写/混合、近似缩写）按分数统一降序，同分时普通前缀优先，其次严格匹配优先于近似匹配。近似匹配（`fuzzyParts > 0`）**不计个人词频加成**，避免宽松匹配借个人词频压过精确缩写（例如 `nhm` 仍优先「你好吗」而非模糊命中的「你好」）：
 
 ```text
 score = baseWeight + hotWeight
-      + 1000 * log2(1 + personalCount)
+      + (approximate ? 0 : 1000 * log2(1 + personalCount))
       + exact        ? +120
-      : abbreviation ? -40
+      : abbreviation ? -(40 + 30 * fuzzyParts)
       :                -12 * (len(canonicalPinyin) - len(input))
 ```
 
@@ -326,8 +328,9 @@ score = baseWeight + hotWeight
   - `wsm`：`为什么(1000-40=960)`；`weism`、`weishenme` 同样命中「为什么」。
   - `zg`：`中国(1100-40=1060)` 排在 `这个(1000-40=960)` 前面。
   - `sh`：`是(1000-12=988)`、`上海(1000-40=960，缩写)`、`数据/输入(1000-36=964)`、`时候/世界/时间(952)` 等统一排序。
+  - `juru`：`进入(696-70=626)`、`近日`、`加入(619-70=549)`、`竟然`、`金融`、`居然`、`假如(570-70=500)`、`卷入(515-40=475，严格)`、`介入(543-70=473)`、`巨人` 等；不再只命中单个严格候选。
 - TIP 一次最多取 50 个候选（`kMaxQueryCandidates`），每页展示 5 个（`kPageSize`）；`LexiconStore::Query` 默认上限 9，便于单测。
-- 测试覆盖：精确、前缀、缩写、混合、歧义切分（`xian`/`fangan`）、热词非拼音键、缩写下的个人词频提升、原始拼音噪音过滤。
+- 测试覆盖：精确、前缀、缩写、混合、歧义切分（`xian`/`fangan`）、近似容错（`juru`/`nhm`）、热词非拼音键、缩写下的个人词频提升与近似匹配不享受个人加成、原始拼音噪音过滤。
 
 ### 8.3 个人词库
 
@@ -388,7 +391,7 @@ $svc = "$env:LOCALAPPDATA\YIM\bin\yim_service.exe"
 
 | 验证项 | 命令 | 结果 |
 |---|---|---|
-| 核心单测（JSON/UTF、热词校验、排序、个人词库、热词热加载、噪音过滤、音节切分、全拼/缩写/混合匹配、歧义切分、热词非拼音键、`kandao`/`sm` 等大词库覆盖） | `build\Release\yim_core_tests.exe` | **243 项检查，0 失败** |
+| 核心单测（JSON/UTF、热词校验、排序、个人词库、热词热加载、噪音过滤、音节切分、全拼/缩写/混合匹配、近似容错、歧义切分、热词非拼音键、`kandao`/`sm`/`juru` 等词库覆盖） | `build\Release\yim_core_tests.exe` | **261 项检查，0 失败** |
 | 非 GUI 集成验证（单测 + 服务 v1→v2、同版本 no-op、旧版本不降级、非法/缺失源回滚、IPC ping、DLL 无网络导入） | `powershell -File scripts\verify.ps1` | **19 项检查，0 失败** |
 | 记事本端到端冒烟（内联拼音、光标后追加、空格/数字上屏、Shift 中英切换、Esc/退格、Enter 原始字母、个人词频提升、5 候选横向分页、PageUp/PageDown、上下键跨页、中文标点、Ctrl+. 切换、缩写/混合、未知输入原始候选栏、`sm` 多候选、`kandao` + PrtSc 提交当前候选） | `powershell -File tests\gui_smoke.ps1` | **33 项检查，0 失败** |
 | Chromium/Electron 宿主抽查 | Edge app 模式打开本地 `contenteditable` 测试页，`SendInput` 输入 `nihao` → 空格上屏 → `ni` + PageDown + 数字 | 组合期间页面收到 `compositionupdate` / `insertCompositionText: nihao`，文本在光标处内联显示，空格上屏「你好」，横向候选栏定位正确 |
@@ -419,6 +422,7 @@ $svc = "$env:LOCALAPPDATA\YIM\bin\yim_service.exe"
 
 - **拼音引擎是词典级匹配**：现已支持全拼、首字母缩写、全拼+缩写混合以及渐进前缀，词典约 1.9 万条（人工 477 + 自动生成 18,475），但仍没有语言模型/上下文消歧（如 `sm` 靠词频排序、长句不能自动选词）、没有声调、模糊音（z/zh、n/l 等）、ü/v 输入处理；生僻词、新词、长句覆盖仍有限。
 - **缩写规则由音节表驱动**：按 411 个无调音节对词典 `pinyin` 键做分割匹配；非纯拼音热词键退化为逐字母匹配。未收录词的缩写不会命中；没有「首字母 + 部分全拼」之外的特殊简拼语法（如双拼、九宫格）。
+- **近似容错范围有限**：仅当输入段长度 ≤2 且首字母相同、第二字母不同才作为 fuzzy part（`juru` → `ju`≈`jia`/`jin` 等），单音节词条不做模糊；这能召回 `juru` → 进入/加入/假如/卷入/介入 等多候选，但也可能带来少量拼写相近的噪音候选（例如 `zzzzz` 可近似命中「自治州」；无任何候选时仍回退原始字母，如 `vvvvv` → `vvvvv`）。近似候选不享受个人词频加成。
 - **自动生成词库的拼音质量**：由 jieba 词频 + pypinyin/pinyin-pro 词组读音生成，常见多音字词组已用词组词典覆盖，但仍有少量多音字/异读词可能取错读音；正式发布前需要人工抽检与扩充专用词库。相关数据均为 MIT 许可，详见 `data/THIRD_PARTY_NOTICES.md`，仍建议法务确认分发合规。
 - **PrtSc 的系统级限制**：Windows 11 的 PrtSc 截图浮层是系统级钩子，TSF TIP 无法阻止它抢焦点；YIM 现在会在组合被外部终止时提交当前高亮候选（不再残留原始拼音），但无法让候选栏跨截图浮层保持原样。若关闭 Windows 的 PrtSc 截图快捷键设置，组合中 TIP 吃掉 PrtSc 即可保持不中断。鼠标点击/Alt+Tab 等外部焦点切换同样按“提交当前高亮候选”处理（若 TSF 编辑 cookie 不可用则保留原文并记录日志）。
 - **候选栏不可鼠标点击**；不是 UIless TSF 候选（未注册 `GUID_TFCAT_TIPCAP_UIELEMENTENABLED` 之外的 UILess 模式，未处理 `TF_ES_*` 异步编辑冲突的复杂场景）。

@@ -405,6 +405,7 @@ std::vector<Candidate> LexiconStore::Query(const std::wstring& rawInput, size_t 
     struct KeyMatch {
         MatchKind kind = MatchKind::None;
         double adjust = 0.0;
+        int fuzzyParts = 0;
     };
     std::unordered_map<std::wstring, KeyMatch> keyMatches;
     keyMatches.reserve(base_.size() + hot_.size() + 16);
@@ -412,6 +413,12 @@ std::vector<Candidate> LexiconStore::Query(const std::wstring& rawInput, size_t 
         auto it = keyMatches.find(key);
         if (it != keyMatches.end()) return it->second;
         KeyMatch match;
+        // Every match form starts with input[0] and consumes at least as many key
+        // characters as there are input characters, so other keys can be skipped early.
+        if (key.empty() || key[0] != input[0] || input.size() > key.size()) {
+            keyMatches.emplace(key, match);
+            return match;
+        }
         if (key == input) {
             match.kind = MatchKind::Exact;
             match.adjust = kExactBonus;
@@ -419,18 +426,22 @@ std::vector<Candidate> LexiconStore::Query(const std::wstring& rawInput, size_t 
             const bool plainPrefix = key.size() > input.size() && key.compare(0, input.size(), input) == 0;
             const double prefixAdjust =
                 plainPrefix ? -kPrefixPenaltyPerChar * static_cast<double>(key.size() - input.size()) : 0.0;
-            const bool abbreviation = input.size() >= 2 && MatchPinyinAbbreviation(key, input);
-            const double abbreviationAdjust = abbreviation ? -kAbbreviationPenalty : 0.0;
+            const int fuzzyParts = input.size() >= 2 ? MatchPinyinAbbreviationFuzzy(key, input) : -1;
+            const bool abbreviation = fuzzyParts >= 0;
+            const double abbreviationAdjust =
+                abbreviation ? -(kAbbreviationPenalty + kFuzzyPartPenalty * static_cast<double>(fuzzyParts)) : 0.0;
             if (plainPrefix && (!abbreviation || prefixAdjust >= abbreviationAdjust)) {
                 // Plain full-pinyin prefix (typing ahead, possibly mid-syllable).
                 match.kind = MatchKind::Prefix;
                 match.adjust = prefixAdjust;
             } else if (abbreviation) {
                 // Initials, or a mix of full pinyin and initials (wsm / nhao / zhg / weism).
-                // An input like "sh" can be both a prefix (shi...) and initials (shanghai);
-                // the better-scoring interpretation wins.
+                // Short inexact parts are tolerated with an extra penalty (juru -> 进入/加入/
+                // 假如/卷入/介入). An input like "sh" can be both a prefix (shi...) and
+                // initials (shanghai); the better-scoring interpretation wins.
                 match.kind = MatchKind::Abbreviation;
                 match.adjust = abbreviationAdjust;
+                match.fuzzyParts = fuzzyParts;
             }
         }
         keyMatches.emplace(key, match);
@@ -445,6 +456,7 @@ std::vector<Candidate> LexiconStore::Query(const std::wstring& rawInput, size_t 
         double adjust = 0.0;
         bool exact = false;
         bool abbreviated = false;
+        bool approximate = false;
         int personalCount = 0;
         int64_t lastUsed = 0;
     };
@@ -461,6 +473,7 @@ std::vector<Candidate> LexiconStore::Query(const std::wstring& rawInput, size_t 
             acc.adjust = match.adjust;
             acc.exact = (match.kind == MatchKind::Exact);
             acc.abbreviated = (match.kind == MatchKind::Abbreviation);
+            acc.approximate = acc.abbreviated && match.fuzzyParts > 0;
         }
         acc.base += baseWeight;
         acc.hot += hotWeight;
@@ -501,7 +514,11 @@ std::vector<Candidate> LexiconStore::Query(const std::wstring& rawInput, size_t 
         c.personalCount = acc.personalCount;
         c.exact = acc.exact;
         c.abbreviated = acc.abbreviated;
-        if (c.personalCount > 0) {
+        c.approximate = acc.approximate;
+        // Fuzzy/approximate matches are ranked purely by dictionary weight/frequency. Boosting
+        // them with personal counts would let loose matches (e.g. wsm -> 我们) hijack precise
+        // abbreviations (wsm -> 为什么) once those words have been used before.
+        if (c.personalCount > 0 && !c.approximate) {
             c.personalBoost = kPersonalWeight * std::log2(1.0 + static_cast<double>(c.personalCount));
         }
         c.score = c.baseWeight + c.hotWeight + c.personalBoost + acc.adjust;
@@ -514,6 +531,7 @@ std::vector<Candidate> LexiconStore::Query(const std::wstring& rawInput, size_t 
         if (a.exact != b.exact) return a.exact;
         if (a.score != b.score) return a.score > b.score;
         if (a.abbreviated != b.abbreviated) return !a.abbreviated;
+        if (a.approximate != b.approximate) return !a.approximate;
         if (a.pinyin.size() != b.pinyin.size()) return a.pinyin.size() < b.pinyin.size();
         if (a.baseWeight != b.baseWeight) return a.baseWeight > b.baseWeight;
         return a.word < b.word;

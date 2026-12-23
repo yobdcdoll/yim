@@ -31,6 +31,7 @@ struct Candidate {
     int personalCount = 0;
     bool exact = false;        // full pinyin key equals the typed input
     bool abbreviated = false;  // matched via initials / mixed full-pinyin + initials
+    bool approximate = false;  // abbreviation used at least one fuzzy (inexact short) part
     bool rawFallback = false;  // synthesized by the TIP when no dictionary match exists
 };
 
@@ -57,6 +58,8 @@ public:
     static constexpr double kExactBonus = 120.0;
     static constexpr double kPrefixPenaltyPerChar = 12.0;
     static constexpr double kAbbreviationPenalty = 40.0;
+    // Extra penalty per inexact ("fuzzy") short syllable part, e.g. ju -> jia in "juru" -> 加入.
+    static constexpr double kFuzzyPartPenalty = 30.0;
     static constexpr double kPersonalWeight = 1000.0;
     static constexpr size_t kDefaultMaxCandidates = 9;
     static constexpr int kMaxPersonalCount = 1000000;
