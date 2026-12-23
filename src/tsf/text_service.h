@@ -85,10 +85,10 @@ private:
     HWND ResolveOwnerWindow(ITfContext* context) const;
     bool IsShiftKey(WPARAM wParam) const;
 
-    // Microsoft Pinyin style: 5 candidates per page, PageUp/PageDown (and -/=) flip pages,
-    // Up/Down move the highlight across candidates and pages.
-    static constexpr int kPageSize = 5;
-    static constexpr size_t kMaxQueryCandidates = 50;
+    // Microsoft Pinyin style paging: 8 candidates per page, PageUp/PageDown (and -/=)
+    // flip pages, Up/Down move the highlight across candidates and pages.
+    static constexpr int kPageSize = 8;
+    static constexpr size_t kMaxQueryCandidates = 80;
 
     LONG refCount_ = 1;
 

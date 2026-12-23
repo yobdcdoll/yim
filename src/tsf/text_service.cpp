@@ -765,7 +765,6 @@ HRESULT TextService::OnTestKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lParam
         case VK_NEXT:
         case VK_OEM_MINUS:
         case VK_OEM_PLUS:
-        case VK_SNAPSHOT:
             *pfEaten = TRUE;
             break;
         default:
@@ -883,12 +882,6 @@ HRESULT TextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lParam, BO
         case VK_PRIOR:
         case VK_OEM_MINUS:
             PageCandidates(-1);
-            *pfEaten = TRUE;
-            return S_OK;
-        case VK_SNAPSHOT:
-            // Print Screen must not interrupt an active composition: eat it while composing
-            // so neither the host app nor the screenshot hotkey sees it. Commit/cancel first
-            // when a screenshot is actually wanted; when not composing PrtSc passes through.
             *pfEaten = TRUE;
             return S_OK;
         default:
@@ -1061,7 +1054,14 @@ HRESULT TextService::OnCompositionTerminated(TfEditCookie ec, ITfComposition* pC
         }
 
         ResetCompositionPointers();
-        ResetInputState();
+        // Keep the candidate bar painted briefly so screenshot tools that capture the
+        // desktop only after stealing focus still include it. It auto-hides via a freeze
+        // timer, and the next composition/input replaces or hides it immediately.
+        input_.clear();
+        candidates_.clear();
+        selected_ = 0;
+        hasCaretRect_ = false;
+        candidateWindow_.FreezeForCapture(1500);
         if (SUCCEEDED(editResult) && pickedCandidate && lexiconInitialized_ && !canonicalPinyin.empty()) {
             std::string error;
             if (!lexicon_.RecordCommit(canonicalPinyin, commitWord, &error)) {

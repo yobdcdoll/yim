@@ -9,6 +9,7 @@ namespace {
 
 constexpr wchar_t kWindowClassName[] = L"YimCandidateWindowClass";
 constexpr UINT_PTR kToastTimerId = 1;
+constexpr UINT_PTR kFreezeTimerId = 2;
 constexpr UINT kToastDurationMs = 800;
 
 constexpr int kSidePadding = 12;
@@ -94,6 +95,7 @@ bool CandidateWindow::EnsureWindow() {
 void CandidateWindow::Destroy() {
     if (hwnd_) {
         KillTimer(hwnd_, kToastTimerId);
+        KillTimer(hwnd_, kFreezeTimerId);
         DestroyWindow(hwnd_);
         hwnd_ = nullptr;
     }
@@ -106,9 +108,16 @@ void CandidateWindow::Destroy() {
     pagerWidth_ = 0;
 }
 
+void CandidateWindow::FreezeForCapture(UINT durationMs) {
+    if (!hwnd_ || !IsWindowVisible(hwnd_)) return;
+    KillTimer(hwnd_, kFreezeTimerId);
+    SetTimer(hwnd_, kFreezeTimerId, durationMs, nullptr);
+}
+
 void CandidateWindow::Hide() {
     if (!hwnd_) return;
     KillTimer(hwnd_, kToastTimerId);
+    KillTimer(hwnd_, kFreezeTimerId);
     ShowWindow(hwnd_, SW_HIDE);
     toastMode_ = false;
 }
@@ -249,6 +258,7 @@ void CandidateWindow::ShowCandidates(const RECT& caretRect, const std::vector<st
     }
     if (!EnsureWindow()) return;
     KillTimer(hwnd_, kToastTimerId);
+    KillTimer(hwnd_, kFreezeTimerId);
     toastMode_ = false;
     words_ = pageWords;
     selected_ = std::max(0, std::min<int>(selectedInPage, static_cast<int>(words_.size()) - 1));
@@ -269,6 +279,7 @@ void CandidateWindow::ShowCandidates(const RECT& caretRect, const std::vector<st
 
 void CandidateWindow::ShowToast(const std::wstring& text, HWND ownerWindow) {
     if (!EnsureWindow()) return;
+    KillTimer(hwnd_, kFreezeTimerId);
     toastMode_ = true;
     toastText_ = text;
     words_.clear();
@@ -449,6 +460,9 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
             if (self && wParam == kToastTimerId) {
                 KillTimer(hwnd, kToastTimerId);
                 self->toastMode_ = false;
+                ShowWindow(hwnd, SW_HIDE);
+            } else if (self && wParam == kFreezeTimerId) {
+                KillTimer(hwnd, kFreezeTimerId);
                 ShowWindow(hwnd, SW_HIDE);
             }
             return 0;

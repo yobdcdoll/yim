@@ -27,6 +27,10 @@ public:
     void ShowCandidates(const RECT& caretRect, const std::vector<std::wstring>& pageWords, int selectedInPage,
                         int pageIndex, int pageCount, HWND ownerWindow);
     void ShowToast(const std::wstring& text, HWND ownerWindow);
+    // Keep the currently painted candidate bar on screen briefly without changing its
+    // content (used after an external focus loss such as a screenshot hotkey, so screen
+    // capture tools can include the candidate window). Auto-hides after durationMs.
+    void FreezeForCapture(UINT durationMs);
     void Hide();
     void Destroy();
 
