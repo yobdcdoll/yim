@@ -436,11 +436,12 @@ void TestAbbreviations(const std::wstring& tempRoot) {
     CHECK(ContainsWord(yh, L"银行"));
     auto yy = store.Query(L"yy");
     CHECK(ContainsWord(yy, L"音乐"));
-    // "juru" mixes an inexact short part (ju) with ru: 进入, 加入, 假如, 介入, 卷入 ...
-    // (fuzzy tolerance, not just the single strict match 卷入 juan+ru).
+    // "juru" is itself the full pinyin of 沮洳 (ju + ru), so that exact match ranks first;
+    // fuzzy short-part tolerance still adds 进入, 加入, 假如, 卷入, 介入 ... behind it.
     auto juru = store.Query(L"juru", 50);
     CHECK(juru.size() >= 5);
-    CHECK(!juru[0].exact);
+    CHECK_EQ_W(juru[0].word, L"沮洳");
+    CHECK(juru[0].exact && !juru[0].abbreviated && !juru[0].approximate);
     CHECK(ContainsWord(juru, L"加入"));
     CHECK(ContainsWord(juru, L"进入"));
     CHECK(ContainsWord(juru, L"假如"));

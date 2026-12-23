@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "YIM Base Dictionary",
-  "version": 4,
+  "version": 5,
   "source": "curated + jieba word frequencies + pypinyin/pinyin-pro pronunciations",
   "entries": [
     {"pinyin":"ni","word":"你","weight":1000},
