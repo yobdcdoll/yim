@@ -15,10 +15,11 @@ YIM 是一个从零开发的 Windows x64 TSF（Text Services Framework）中文�
 - **横向候选栏**：无焦点弹出窗（`WS_EX_NOACTIVATE`），每页 5 个候选，选中项高亮，多页时右侧显示 `‹ 页码/总页数 ›`；不会抢走宿主窗口焦点。
 - **微软拼音风格的操作**：空格/数字选词、上下键移动高亮、PageUp/PageDown（以及 `-`/`=`）翻页、回车上屏原始字母、退格编辑、Esc 取消、轻按 Shift 切换中英文、Ctrl+Space 切换中英文、Ctrl+. 切换中英文标点、中文全角标点（含成对引号开合）。
 - **全拼、缩写、混合输入统一支持**：同一个候选引擎同时支持全拼（`weishenme` / `nihao` / `zhongguo`）、纯首字母缩写（`wsm` / `nh` / `zhg` / `zg` / `bzd` / `zdjd`）以及两者混合（`nhao`、`weism`、`zhguo`、`nhma`、`zhongg`）；按音节前缀做动态规划匹配，能自动处理多音节切分歧义（如 `xian` = `xian` 或 `xi+an`、`fangan` = `fan+gan` 或 `fang+an`）。
-- **本地词库层 + 候选排序**：基础词典（`base_dict.json`，477 条）、热词增量快照（`hotwords.json`，由后台服务原子替换）、个人词频（`personal.json`，记录上屏词及次数）。全拼精确匹配优先；其余普通前缀匹配与缩写/混合匹配按分数统一排序（缩写仅比同权重前缀低 40 分），个人词频会实时提升候选排序，跨进程重启后仍然生效。
+- **本地词库层 + 候选排序**：基础词典（`base_dict.json`，**18,952 条**：477 条人工整理 + 18,475 条由 jieba 词频与 pypinyin/pinyin-pro 读音数据生成，来源与许可证见 `data/THIRD_PARTY_NOTICES.md`）、热词增量快照（`hotwords.json`，由后台服务原子替换）、个人词频（`personal.json`，记录上屏词及次数）。全拼精确匹配优先；其余普通前缀匹配与缩写/混合匹配按分数统一排序（缩写仅比同权重前缀低 40 分），个人词频会实时提升候选排序，跨进程重启后仍然生效。
 - **未知输入始终有候选栏**：没有任何词典/缩写命中时，候选栏显示原始字母作为唯一候选（如 `1 zzzzz`），空格/回车直接上屏字母且不写入个人词库。
 - **独立后台服务 `yim_service.exe`**：轮询本地文件或 HTTP(S) 热词源，校验后原子写入 `hotwords.json`；通过命名管道 `\\.\pipe\yim_service_v1` 提供 `ping/status/refresh/shutdown` IPC。**WinHTTP 联网只存在于这个 exe 中**。
-- **脚本与测试**：`scripts/build.ps1`、`register.ps1`、`unregister.ps1`、`verify.ps1`；核心单测 `tests/core_tests.cpp`；记事本端到端冒烟测试 `tests/gui_smoke.ps1`（本次验证 29/29 通过）。
+- **PrtSc / 焦点丢失保护**：组合中按 PrtSc 时 TIP 会吃掉该键；但 Windows 的截图浮层是系统级钩子，TSF 无法阻止其抢焦点。一旦发生外部终止（截图浮层、切窗口、鼠标点到别处），TIP 会在 `OnCompositionTerminated` 中用 TSF 给的编辑 cookie 把当前高亮候选提交到文档（如 `kandao` → 看到），不再留下原始拼音 `kandao`；若无法编辑则安全回退。
+- **脚本与测试**：`scripts/build.ps1`、`register.ps1`、`unregister.ps1`、`verify.ps1`；核心单测 `tests/core_tests.cpp`；记事本端到端冒烟测试 `tests/gui_smoke.ps1`（本次验证 33/33 通过）。
 
 ---
 
@@ -64,7 +65,8 @@ D:\workspace\yim
 ├─ README.md
 ├─ .gitignore                      # 排除 build/、out/、local/、*.user、personal.json 等
 ├─ data/
-│  ├─ base_dict.json               # 基础词典（477 条，UTF-8 JSON）
+│  ├─ base_dict.json               # 基础词典（18,952 条，UTF-8 JSON）
+│  ├─ THIRD_PARTY_NOTICES.md       # 生成词库所用词频/拼音数据的 MIT 许可声明
 │  ├─ hotwords.seed.json           # 热词种子快照（version 1，16 条）
 │  └─ hotwords.v2.sample.json      # 增量更新演示源（version 2，21 条）
 ├─ docs/
@@ -100,7 +102,7 @@ D:\workspace\yim
 │  └─ tools/
 │     └─ yim_tipctl.cpp            # list/info/activate/deactivate/enable/disable Profile 工具
 └─ tests/
-   ├─ core_tests.cpp               # 227 项断言：JSON、校验、排序、缩写/混合、个人词库、热词热加载
+   ├─ core_tests.cpp               # 243 项断言：JSON、校验、排序、缩写/混合、词库覆盖、个人词库、热词热加载
    └─ gui_smoke.ps1                # 记事本端到端冒烟（SendInput + UIAutomation）
 ```
 
@@ -244,6 +246,8 @@ powershell -ExecutionPolicy Bypass -File scripts\unregister.ps1 -RemoveFiles   #
     - 混合：`nhao` → 你好（首字母 + 全拼），`weism` → 为什么（全拼 + 首字母 + 首字母），`zhguo` → 中国，`zhongg` → 中国（全拼前缀，微软式渐进输入）。
     - 输入 `zzzzz` 等无匹配内容时，候选栏仍会弹出 `1 zzzzz`，空格/回车按原始字母上屏。
     - 缩写/混合与全拼共用候选排序：如 `sh` 同时有全拼前缀（是/时/…）和缩写（上海 shanghai、时候 shihou），按权重统一排序；`nh` 下「你好」通常排第一，`拟好`、`泥号` 也可见。
+12. 大词库效果：输入 `kandao` → `看到`；输入 `sm` → 第 1 页 `1 什么 2 甚么 3 说明 4 生命 5 上面`，右侧显示 `‹ 1/10 ›`，可继续翻页查看 `神秘`、`数码`、`扫描`、`睡眠` 等候选；输入 `yh`/`yy` 可看到 `银行`/`音乐`。
+13. PrtSc 与焦点丢失：组合 `kandao` 时按 `PrtSc`，Windows 11 截图浮层会抢焦点（TSF 无法阻止系统级截图钩子），YIM 会在组合被外部终止时把当前高亮候选「看到」提交进文档，不会把原始拼音 `kandao` 留在文档里；关闭浮层后即可继续输入。若在 Windows 设置中关闭“使用 PrtSc 键打开截图工具”，组合中的 PrtSc 会被 YIM 吞掉，组合与候选栏保持不中断（截图可在上屏后再按）。在组合中切换窗口或点击别处，同样按“提交当前高亮候选”处理。
 
 ### 按键与行为（对齐 Microsoft 拼音的常用操作）
 
@@ -257,6 +261,7 @@ powershell -ExecutionPolicy Bypass -File scripts\unregister.ps1 -RemoveFiles   #
 | `Enter` | 上屏原始字母（即使有候选），不记入个人词库 |
 | `Backspace` | 删除最后一个拼音字母；删空即取消组合 |
 | `Esc` | 取消组合，不修改文档 |
+| `PrtSc` | 组合中 TIP 吃掉该键；若系统截图浮层仍抢走焦点，则提交当前高亮候选（不残留原始拼音） |
 | 轻按 `Shift` | 中/英文切换（Toast 显示「中」/「英」）；`Ctrl+Space` 同样切换 |
 | `Ctrl+.` | 切换中文标点 / 英文标点（Toast 显示「中文标点」/「英文标点」） |
 | `, . ; : ! ? ( ) [ ] < > \ ' "` | 中文标点模式下输出全角标点；组合中按标点会先上屏当前候选再插入标点 |
@@ -383,9 +388,9 @@ $svc = "$env:LOCALAPPDATA\YIM\bin\yim_service.exe"
 
 | 验证项 | 命令 | 结果 |
 |---|---|---|
-| 核心单测（JSON/UTF、热词校验、排序、个人词库、热词热加载、噪音过滤、音节切分、全拼/缩写/混合匹配、歧义切分、热词非拼音键） | `build\Release\yim_core_tests.exe` | **227 项检查，0 失败** |
+| 核心单测（JSON/UTF、热词校验、排序、个人词库、热词热加载、噪音过滤、音节切分、全拼/缩写/混合匹配、歧义切分、热词非拼音键、`kandao`/`sm` 等大词库覆盖） | `build\Release\yim_core_tests.exe` | **243 项检查，0 失败** |
 | 非 GUI 集成验证（单测 + 服务 v1→v2、同版本 no-op、旧版本不降级、非法/缺失源回滚、IPC ping、DLL 无网络导入） | `powershell -File scripts\verify.ps1` | **19 项检查，0 失败** |
-| 记事本端到端冒烟（内联拼音、光标后追加、空格/数字上屏、Shift 中英切换、Esc/退格、Enter 原始字母、个人词频提升、5 候选横向分页、PageUp/PageDown、上下键跨页、中文标点、Ctrl+. 切换、缩写 `wsm`/`nh`/`nhao`/`weism`/`nhm`/`zhg`/`zg`/`bzd`/`zd`/`zdjd`/`bbql`、未知输入原始候选栏） | `powershell -File tests\gui_smoke.ps1` | **29 项检查，0 失败** |
+| 记事本端到端冒烟（内联拼音、光标后追加、空格/数字上屏、Shift 中英切换、Esc/退格、Enter 原始字母、个人词频提升、5 候选横向分页、PageUp/PageDown、上下键跨页、中文标点、Ctrl+. 切换、缩写/混合、未知输入原始候选栏、`sm` 多候选、`kandao` + PrtSc 提交当前候选） | `powershell -File tests\gui_smoke.ps1` | **33 项检查，0 失败** |
 | Chromium/Electron 宿主抽查 | Edge app 模式打开本地 `contenteditable` 测试页，`SendInput` 输入 `nihao` → 空格上屏 → `ni` + PageDown + 数字 | 组合期间页面收到 `compositionupdate` / `insertCompositionText: nihao`，文本在光标处内联显示，空格上屏「你好」，横向候选栏定位正确 |
 | HTTP 热词源 | 本地 Node HTTP 服务提供 `hotwords.v2.sample.json`，`yim_service.exe once --source-url http://127.0.0.1:18765/hotwords.json` | 成功拉取并更新 v1 → v2（21 条） |
 | 注册与 Profile | `regsvr32 /s` + `yim_tipctl info` | `InprocServer32` 指向 `%LOCALAPPDATA%\YIM\bin\YimIme_<hash>.dll`；`YIM 中文输入法` profile `enabled=1`；激活后 `active=1`；服务 `ping/status/refresh/shutdown` 正常 |
@@ -395,7 +400,8 @@ $svc = "$env:LOCALAPPDATA\YIM\bin\yim_service.exe"
 
 - GUI 冒烟脚本会用 `SendInput` 接管前台窗口/键盘约 20 秒并打开记事本；已在独立的临时 `YIM_DATA_DIR` 中运行，不会污染真实的 `personal.json`。运行前请勿在桌面上打字或切换焦点。
 - **已在运行的宿主进程不会热更新 TSF DLL**：Windows 把 `YimIme_*.dll` 加载进每个应用进程后，旧进程会一直持有旧版本。安装新构建后，新开的进程（如新打开的记事本/记事本新窗口）立即使用最新 DLL；已经在运行的 Orca、飞书、浏览器、终端等需要重启对应应用（或注销/重新登录）才会加载新 DLL。`yim_tipctl info` / 任务管理器可确认当前进程加载的 DLL 路径。
-- 本机当前已安装并注册 2026-12-23 的缩写匹配构建（哈希文件名由脚本按内容生成），后台服务运行中，当前会话 Profile 已激活；`personal.json` 中的真实使用数据保留在 `%LOCALAPPDATA%\YIM\data`（旧的原始拼音噪音会在下次保存时被自动清除）。
+- 本机当前已安装并注册 2026-12-23 的最新构建（含全拼/缩写/混合匹配、1.9 万条基础词库、PrtSc 外部终止提交保护；哈希文件名由脚本按内容生成），后台服务运行中，当前会话 Profile 已激活；`personal.json` 中的真实使用数据保留在 `%LOCALAPPDATA%\YIM\data`（旧的原始拼音噪音会在下次保存时被自动清除）。
+- 注意：**任何已启动的宿主进程（Orca、浏览器、终端等）仍持有其启动时加载的旧版 DLL**，必须重启应用（或注销重新登录）才能加载最新构建；新启动的进程（例如新开的记事本）立即生效。
 
 ---
 
@@ -411,8 +417,10 @@ $svc = "$env:LOCALAPPDATA\YIM\bin\yim_service.exe"
 
 ### 输入法能力
 
-- **拼音引擎是 MVP 词典映射**：现已支持全拼、首字母缩写、全拼+缩写混合以及渐进前缀，但仍是**词典级匹配**，没有语言模型/上下文消歧（如 `zg` 在「中国/这个」之间靠权重，长句不能自动选词）、没有声调、模糊音（z/zh、n/l 等）、ü/v 处理；多字词依赖词库中存在对应词条（477 条基础词 + 热词），长句/生僻词覆盖仍不足，后续需扩充词库或接成熟拼音引擎。
+- **拼音引擎是词典级匹配**：现已支持全拼、首字母缩写、全拼+缩写混合以及渐进前缀，词典约 1.9 万条（人工 477 + 自动生成 18,475），但仍没有语言模型/上下文消歧（如 `sm` 靠词频排序、长句不能自动选词）、没有声调、模糊音（z/zh、n/l 等）、ü/v 输入处理；生僻词、新词、长句覆盖仍有限。
 - **缩写规则由音节表驱动**：按 411 个无调音节对词典 `pinyin` 键做分割匹配；非纯拼音热词键退化为逐字母匹配。未收录词的缩写不会命中；没有「首字母 + 部分全拼」之外的特殊简拼语法（如双拼、九宫格）。
+- **自动生成词库的拼音质量**：由 jieba 词频 + pypinyin/pinyin-pro 词组读音生成，常见多音字词组已用词组词典覆盖，但仍有少量多音字/异读词可能取错读音；正式发布前需要人工抽检与扩充专用词库。相关数据均为 MIT 许可，详见 `data/THIRD_PARTY_NOTICES.md`，仍建议法务确认分发合规。
+- **PrtSc 的系统级限制**：Windows 11 的 PrtSc 截图浮层是系统级钩子，TSF TIP 无法阻止它抢焦点；YIM 现在会在组合被外部终止时提交当前高亮候选（不再残留原始拼音），但无法让候选栏跨截图浮层保持原样。若关闭 Windows 的 PrtSc 截图快捷键设置，组合中 TIP 吃掉 PrtSc 即可保持不中断。鼠标点击/Alt+Tab 等外部焦点切换同样按“提交当前高亮候选”处理（若 TSF 编辑 cookie 不可用则保留原文并记录日志）。
 - **候选栏不可鼠标点击**；不是 UIless TSF 候选（未注册 `GUID_TFCAT_TIPCAP_UIELEMENTENABLED` 之外的 UILess 模式，未处理 `TF_ES_*` 异步编辑冲突的复杂场景）。
 - **未实现 TSF 组合下划线样式**（Display Attribute Provider）：内联拼音目前沿用宿主默认样式，未画微软拼音式下划线/点线。
 - **中文标点按 US 键盘布局映射**，`-`/`=` 在组合中用于翻页，组合外的符号映射有限；没有全角字母/数字模式、符号大全、简繁切换、软键盘、颜文字。
@@ -424,6 +432,7 @@ $svc = "$env:LOCALAPPDATA\YIM\bin\yim_service.exe"
 
 - **个人词库多进程写冲突**：每个宿主进程各自持有 `LexiconStore`，并发上屏可能 last-writer-wins 覆盖 `personal.json`。建议下一阶段把上屏事件/个人词库写入收口到 `yim_service.exe`（IPC + SQLite 单写者，或服务内合并后原子落盘），TIP 通过 IPC 异步上报或在查询时按需读取。
 - **个人排序只按词频**，没有上下文/二元语言模型、时间衰减、用户调序、置顶/删除、导入导出。
+- **词库生成脚本未入库**：本次扩充用的 `build_lexicon.js` 与下载的原始数据放在工作区 `local/`（被 `.gitignore` 忽略），生成结果 `data/base_dict.json` 与许可证说明已入库；如需长期维护词库，应把生成脚本与数据源版本化或建立自有词库维护流程。
 - **热词源默认离线**：默认只读取本机 `hotwords.seed.json`；远程 URL、鉴权、签名校验、增量协议、灰度/回滚策略、合规审核均未实现；服务提供的是 HTTP(S) GET + 整包 JSON 替换。
 - **服务不是 Windows SCM 服务**：是当前用户的普通后台进程（可用 `install-autostart` 写 HKCU Run 登录自启），没有崩溃守护/自动重启/单实例互斥（管道用单实例顺序服务；多开会启动失败并回退为无服务可用）。当前以管理员运行 `register.ps1` 启动时，服务进程会继承管理员令牌；正式分发时应改为非提权自启。
 - **安装需要管理员权限**（HKLM/HKCR 注册）；是否能改为完全 per-user（HKCU）注册、免 UAC，需要验证与决策。
@@ -434,7 +443,7 @@ $svc = "$env:LOCALAPPDATA\YIM\bin\yim_service.exe"
 
 1. **拼音引擎路线**：继续自研（当前已有音节表 + 全拼/缩写/混合匹配；下一步是语言模型上下文消歧、模糊音、双拼、大词库）还是引入成熟开源拼音库/词库？涉及工期、效果上限与开源许可证合规。
 2. **个人词库写入架构**：是否同意把个人词库写入收口到后台服务（SQLite/单写者 + IPC），解决多应用并发覆盖并支撑后续“同步/个人词库更新”？这会让个人词库变得依赖服务在线（或需要 TIP 侧本地队列 + 重试）。
-3. **热词源契约**：远程热词接口的 URL、更新频率、鉴权/签名方式、数据格式与审核流程；是否默认开启自动联网更新、是否可以静默更新程序自身；默认词库/热词内容的版权与来源。
+3. **热词源契约与词库版权**：远程热词接口的 URL、更新频率、鉴权/签名方式、数据格式与审核流程；是否默认开启自动联网更新、是否可以静默更新程序自身；基础词库（含本次由 jieba/pypinyin/pinyin-pro 生成的部分）与热词内容的版权、署名、合规审核与长期维护流程。
 4. **优先适配的宿主应用**：是否优先保证 Office、飞书/微信/浏览器等 Electron/Chromium 应用、终端、UWP 的兼容与候选框定位？是否需要 32 位 / ARM64 版本？
 5. **分发与安装**：是否要做成 MSI/Exe 安装包（含卸载、登录自启、免管理员 per-user 注册）并补上应用图标/品牌名；是否保留当前 PowerShell 脚本方式作为开发/内部测试通道。
 6. **与微软拼音对齐的范围**：除已实现的内联字母、横向 5 候选、上下翻页、数字/空格/回车、Shift/Ctrl+. 外，是否还需要：组合下划线样式、鼠标点选候选、全角/半角切换、简繁切换、符号大全、状态栏/语言栏按钮、设置界面（词库管理/个人词库导入导出/热词开关）。

@@ -293,12 +293,23 @@ void TestHotReload(const std::wstring& tempRoot) {
     CHECK(ReadFileBytes(SourceFile(L"hotwords.v2.sample.json"), &v2));
     CHECK(WriteRaw(JoinPath(dir, L"hotwords.json"), v2));
 
-    // Query notices the changed file stamp and reloads lazily.
+    // Query notices the changed file stamp and reloads lazily. Base already contains 城市,
+    // so the hotword 城市漫步 is merged into the candidate list rather than replacing it.
     auto after = store.Query(L"chengshi");
     CHECK(after.size() >= 2);
-    CHECK_EQ_W(after[0].word, L"城市漫步");
-    CHECK(after[0].hotWeight == 900.0);
-    CHECK(after[0].score > after[1].score);
+    bool sawCity = false;
+    bool sawCityWalk = false;
+    for (const Candidate& c : after) {
+        if (c.word == L"城市") sawCity = true;
+        if (c.word == L"城市漫步") {
+            sawCityWalk = true;
+            CHECK(c.hotWeight == 900.0);
+        }
+    }
+    CHECK(sawCity && sawCityWalk);
+    auto fullWalk = store.Query(L"chengshimanbu");
+    CHECK(!fullWalk.empty());
+    CHECK_EQ_W(fullWalk[0].word, L"城市漫步");
     auto citywalk = store.Query(L"citywalk");
     CHECK(!citywalk.empty());
     CHECK_EQ_W(citywalk[0].word, L"城市漫步");
@@ -374,8 +385,10 @@ void TestAbbreviations(const std::wstring& tempRoot) {
     CHECK(!nh.empty());
     CHECK_EQ_W(nh[0].word, L"你好");
     CHECK(nh[0].abbreviated);
-    CHECK(ContainsWord(nh, L"拟好"));
-    CHECK(ContainsWord(nh, L"泥号"));
+    auto nhAll = store.Query(L"nh", 100);
+    CHECK(ContainsWord(nhAll, L"拟好"));
+    CHECK(ContainsWord(nhAll, L"泥号"));
+    CHECK(nhAll.size() > 8);  // large dictionary yields many initials matches
 
     auto zg = store.Query(L"zg");
     CHECK(!zg.empty());
@@ -398,6 +411,26 @@ void TestAbbreviations(const std::wstring& tempRoot) {
     CHECK(!full.empty());
     CHECK_EQ_W(full[0].word, L"为什么");
     CHECK(full[0].exact && !full[0].abbreviated);
+
+    // Expanded common-word dictionary: full pinyin / initials that were missing before.
+    auto kandao = store.Query(L"kandao");
+    CHECK(!kandao.empty());
+    CHECK_EQ_W(kandao[0].word, L"看到");
+    CHECK(kandao[0].exact);
+    auto sm = store.Query(L"sm");
+    CHECK(sm.size() >= 5);
+    CHECK_EQ_W(sm[0].word, L"什么");
+    CHECK(ContainsWord(sm, L"说明"));
+    CHECK(ContainsWord(sm, L"生命"));
+    auto smAll = store.Query(L"sm", 50);
+    CHECK(smAll.size() >= 15);
+    CHECK(ContainsWord(smAll, L"扫描"));
+    CHECK(ContainsWord(smAll, L"神秘"));
+    CHECK(ContainsWord(smAll, L"数码"));
+    auto yh = store.Query(L"yh");
+    CHECK(ContainsWord(yh, L"银行"));
+    auto yy = store.Query(L"yy");
+    CHECK(ContainsWord(yy, L"音乐"));
 
     // Mixed full pinyin + initials.
     auto weism = store.Query(L"weism");

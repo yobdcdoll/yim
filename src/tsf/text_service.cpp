@@ -765,6 +765,7 @@ HRESULT TextService::OnTestKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lParam
         case VK_NEXT:
         case VK_OEM_MINUS:
         case VK_OEM_PLUS:
+        case VK_SNAPSHOT:
             *pfEaten = TRUE;
             break;
         default:
@@ -882,6 +883,12 @@ HRESULT TextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lParam, BO
         case VK_PRIOR:
         case VK_OEM_MINUS:
             PageCandidates(-1);
+            *pfEaten = TRUE;
+            return S_OK;
+        case VK_SNAPSHOT:
+            // Print Screen must not interrupt an active composition: eat it while composing
+            // so neither the host app nor the screenshot hotkey sees it. Commit/cancel first
+            // when a screenshot is actually wanted; when not composing PrtSc passes through.
             *pfEaten = TRUE;
             return S_OK;
         default:
@@ -1008,11 +1015,61 @@ HRESULT TextService::OnPopContext(ITfContext* pic) {
 // ---------------------------------------------------------------------------
 
 HRESULT TextService::OnCompositionTerminated(TfEditCookie ec, ITfComposition* pComposition) {
-    (void)ec;
     if (pComposition && composition_ && pComposition == composition_) {
+        // TSF terminated the composition externally (focus stolen by a screenshot overlay,
+        // window switch, click elsewhere, ...). Leaving the raw pinyin in the document is
+        // confusing, so try to replace it with the currently highlighted candidate using
+        // the edit cookie TSF handed us. If the document is already unavailable this fails
+        // harmlessly and the host keeps its existing text.
+        std::wstring commitWord;
+        std::wstring canonicalPinyin;
+        bool pickedCandidate = false;
+        if (!candidates_.empty() && selected_ >= 0 && selected_ < static_cast<int>(candidates_.size())) {
+            const Candidate& chosen = candidates_[selected_];
+            commitWord = chosen.word;
+            if (!chosen.rawFallback) {
+                canonicalPinyin = chosen.pinyin;
+                pickedCandidate = true;
+            }
+        } else if (!input_.empty()) {
+            commitWord = input_;
+        }
+
+        HRESULT editResult = E_FAIL;
+        if (!commitWord.empty()) {
+            ComPtr<ITfRange> range;
+            if (FAILED(pComposition->GetRange(&range)) || !range) {
+                // Fall back to the range we kept while composing.
+                if (compositionRange_) {
+                    range = compositionRange_;
+                }
+            }
+            if (range) {
+                HRESULT hrSet = range->SetText(ec, 0, commitWord.c_str(), static_cast<LONG>(commitWord.size()));
+                if (SUCCEEDED(hrSet)) {
+                    range->Collapse(ec, TF_ANCHOR_END);
+                    TF_SELECTION selection{};
+                    selection.range = range.Get();
+                    selection.style.ase = TF_AE_END;
+                    selection.style.fInterimChar = FALSE;
+                    if (context_) context_->SetSelection(ec, 1, &selection);
+                    editResult = S_OK;
+                } else {
+                    editResult = hrSet;
+                }
+            }
+        }
+
         ResetCompositionPointers();
         ResetInputState();
-        LogIme("composition terminated externally");
+        if (SUCCEEDED(editResult) && pickedCandidate && lexiconInitialized_ && !canonicalPinyin.empty()) {
+            std::string error;
+            if (!lexicon_.RecordCommit(canonicalPinyin, commitWord, &error)) {
+                LogIme("RecordCommit warning after external termination: " + error);
+            }
+        }
+        LogIme(std::string("composition terminated externally; commit=") +
+               (SUCCEEDED(editResult) ? "ok" : "failed") + " edit=" + Hex(editResult));
     }
     return S_OK;
 }
