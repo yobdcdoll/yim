@@ -469,6 +469,39 @@ void TestAbbreviations(const std::wstring& tempRoot) {
     CHECK(jiaruApproximate);
     CHECK(juanruStrict);
 
+    // Whole-sentence / long-phrase conversion (full pinyin segmented into multiple words).
+    auto s1 = store.Query(L"woxiangqubeijing");
+    CHECK(!s1.empty());
+    CHECK_EQ_W(s1[0].word, L"我想去北京");
+    CHECK(s1[0].sentence);
+    auto s2 = store.Query(L"jintiantianqizhenhao");
+    CHECK(!s2.empty());
+    CHECK_EQ_W(s2[0].word, L"今天天气真好");
+    CHECK(s2[0].sentence);
+    auto s3 = store.Query(L"nihaoshijie");
+    CHECK(!s3.empty());
+    CHECK_EQ_W(s3[0].word, L"你好世界");
+    CHECK(s3[0].sentence);
+    CHECK(s3.size() >= 2);  // alternative segmentations offered too
+    auto s4 = store.Query(L"woaibeijing");
+    CHECK(!s4.empty());
+    CHECK_EQ_W(s4[0].word, L"我爱北京");
+    auto s5 = store.Query(L"wobuzhidao");
+    CHECK(!s5.empty());
+    CHECK_EQ_W(s5[0].word, L"我不知道");
+    auto s6 = store.Query(L"womenyiqiqu");
+    CHECK(!s6.empty());
+    CHECK_EQ_W(s6[0].word, L"我们一起去");
+    // Single-word queries are unaffected by sentence conversion.
+    auto single = store.Query(L"nihao");
+    CHECK(!single.empty());
+    CHECK_EQ_W(single[0].word, L"你好");
+    CHECK(!single[0].sentence);
+    auto kandaoBack = store.Query(L"kandao");
+    CHECK(!kandaoBack.empty());
+    CHECK_EQ_W(kandaoBack[0].word, L"看到");
+    CHECK(!kandaoBack[0].sentence);
+
     // Mixed full pinyin + initials.
     auto weism = store.Query(L"weism");
     CHECK(!weism.empty());

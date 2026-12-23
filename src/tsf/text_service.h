@@ -79,6 +79,7 @@ private:
 
     HRESULT RunEditSession(ITfContext* context, const EditSession::Callback& callback);
     void UpdateCaretFromView(ITfContext* context, TfEditCookie ec);
+    void MoveSelectionToCompositionEnd(ITfContext* context, TfEditCookie ec);
     void UpdateCandidateWindow();
     void PageCandidates(int delta);
     void MoveSelection(int delta);

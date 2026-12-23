@@ -641,8 +641,133 @@ std::vector<Candidate> LexiconStore::Query(const std::wstring& rawInput, size_t 
         if (a.baseWeight != b.baseWeight) return a.baseWeight > b.baseWeight;
         return a.word < b.word;
     });
+    // Whole-pinyin sentence/phrase conversion: segment the input into dictionary words
+    // (e.g. woxiangqubeijing -> 我想去北京, nihaoshijie -> 你好世界). Only kicks in when the
+    // best segmentation has at least two words; normal single-word queries are unchanged.
+    if (input.size() >= 4) {
+        std::vector<Candidate> sentences = BuildSentenceCandidatesLocked(input, 3);
+        if (!sentences.empty()) {
+            std::vector<Candidate> combined;
+            combined.reserve(sentences.size() + results.size());
+            auto alreadyHas = [&combined](const std::wstring& word) {
+                for (const Candidate& c : combined) {
+                    if (c.word == word) return true;
+                }
+                return false;
+            };
+            for (Candidate& s : sentences) {
+                if (!alreadyHas(s.word)) combined.push_back(std::move(s));
+            }
+            for (Candidate& c : results) {
+                if (!alreadyHas(c.word)) combined.push_back(std::move(c));
+            }
+            results = std::move(combined);
+        }
+    }
     if (results.size() > maxCandidates) results.resize(maxCandidates);
     return results;
+}
+
+std::vector<Candidate> LexiconStore::BuildSentenceCandidatesLocked(const std::wstring& input, size_t maxSentences) {
+    std::vector<Candidate> sentences;
+    if (input.size() < 4 || maxSentences == 0) return sentences;
+
+    struct Path {
+        double score = 0.0;
+        std::wstring text;
+        int words = 0;
+    };
+    constexpr size_t kMaxPathsPerPos = 3;
+    const size_t n = input.size();
+    std::vector<std::vector<Path>> best(n + 1);
+    best[0].push_back(Path{0.0, std::wstring(), 0});
+
+    auto insertPath = [&](std::vector<Path>& list, Path&& candidate) {
+        for (Path& existing : list) {
+            if (existing.text == candidate.text) {
+                if (candidate.score > existing.score) existing.score = candidate.score;
+                return;
+            }
+        }
+        list.push_back(std::move(candidate));
+        std::sort(list.begin(), list.end(), [](const Path& a, const Path& b) {
+            if (a.score != b.score) return a.score > b.score;
+            if (a.words != b.words) return a.words < b.words;
+            return a.text < b.text;
+        });
+        if (list.size() > kMaxPathsPerPos) list.resize(kMaxPathsPerPos);
+    };
+
+    struct WordOpt {
+        const std::wstring* word = nullptr;
+        double weight = 0.0;
+    };
+
+    for (size_t pos = 0; pos < n; ++pos) {
+        if (best[pos].empty()) continue;
+        std::wstring key;
+        key.reserve(n - pos);
+        for (size_t end = pos + 1; end <= n; ++end) {
+            key.push_back(input[end - 1]);
+            WordOpt opts[8];
+            int optCount = 0;
+            auto considerWord = [&](const std::wstring& w, double weight) {
+                for (int i = 0; i < optCount; ++i) {
+                    if (*opts[i].word == w) {
+                        if (weight > opts[i].weight) opts[i].weight = weight;
+                        return;
+                    }
+                }
+                if (optCount < 8) {
+                    opts[optCount++] = WordOpt{&w, weight};
+                    return;
+                }
+                int minIdx = 0;
+                for (int i = 1; i < optCount; ++i) {
+                    if (opts[i].weight < opts[minIdx].weight) minIdx = i;
+                }
+                if (weight > opts[minIdx].weight) opts[minIdx] = WordOpt{&w, weight};
+            };
+            const auto baseIt = base_.find(key);
+            if (baseIt != base_.end()) {
+                for (const BaseEntry& e : baseIt->second) considerWord(e.word, e.weight);
+            }
+            const auto hotIt = hot_.find(key);
+            if (hotIt != hot_.end()) {
+                for (const HotEntry& e : hotIt->second) considerWord(e.word, e.weight);
+            }
+            if (optCount == 0) continue;
+            std::sort(opts, opts + optCount,
+                      [](const WordOpt& a, const WordOpt& b) { return a.weight > b.weight; });
+            if (optCount > 2) optCount = 2;
+
+            for (const Path& path : best[pos]) {
+                for (int oi = 0; oi < optCount; ++oi) {
+                    Path next;
+                    next.score = path.score + opts[oi].weight - kSentenceWordPenalty;
+                    next.words = path.words + 1;
+                    next.text = path.text;
+                    next.text += *opts[oi].word;
+                    insertPath(best[end], std::move(next));
+                }
+            }
+        }
+    }
+
+    if (best[n].empty()) return sentences;
+    // If one dictionary word covers the whole input, the normal exact-match path handles it.
+    if (best[n][0].words < 2) return sentences;
+    for (const Path& path : best[n]) {
+        if (path.words < 2) continue;
+        Candidate c;
+        c.word = path.text;
+        c.pinyin = input;
+        c.score = 1000000.0 + path.score;
+        c.sentence = true;
+        sentences.push_back(std::move(c));
+        if (sentences.size() >= maxSentences) break;
+    }
+    return sentences;
 }
 
 bool LexiconStore::RecordCommit(const std::wstring& canonicalPinyin, const std::wstring& word,

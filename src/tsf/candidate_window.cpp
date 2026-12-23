@@ -12,14 +12,14 @@ constexpr UINT_PTR kToastTimerId = 1;
 constexpr UINT_PTR kFreezeTimerId = 2;
 constexpr UINT kToastDurationMs = 800;
 
-constexpr int kSidePadding = 12;
-constexpr int kItemPadX = 8;
-constexpr int kItemGap = 2;
-constexpr int kPagerGap = 8;
-constexpr int kPagerArrowWidth = 12;
-constexpr int kWindowHeight = 46;
-constexpr int kMinWidth = 120;
-constexpr int kMinItemWidth = 52;
+constexpr int kSidePadding = 8;
+constexpr int kItemPadX = 6;
+constexpr int kItemGap = 1;
+constexpr int kPagerGap = 6;
+constexpr int kPagerArrowWidth = 10;
+constexpr int kWindowHeight = 38;
+constexpr int kMinWidth = 96;
+constexpr int kMinItemWidth = 42;
 
 const COLORREF kColorBackground = RGB(255, 255, 255);
 const COLORREF kColorBorder = RGB(196, 201, 211);
@@ -86,9 +86,9 @@ bool CandidateWindow::EnsureWindow() {
                             0, 0, 10, 10, nullptr, nullptr, instance, this);
     if (!hwnd_) return false;
 
-    wordFont_ = CreateUiFont(20, FW_NORMAL, L"Microsoft YaHei UI");
-    pageFont_ = CreateUiFont(14, FW_NORMAL, L"Segoe UI");
-    numberFont_ = CreateUiFont(13, FW_NORMAL, L"Segoe UI");
+    wordFont_ = CreateUiFont(18, FW_NORMAL, L"Microsoft YaHei UI");
+    pageFont_ = CreateUiFont(12, FW_NORMAL, L"Segoe UI");
+    numberFont_ = CreateUiFont(12, FW_NORMAL, L"Segoe UI");
     return true;
 }
 
@@ -170,7 +170,7 @@ void CandidateWindow::ComputeCandidateLayout(int* outWidth, int* outHeight) {
         const double scale = naturalSum > 0 ? static_cast<double>(budget) / static_cast<double>(naturalSum) : 1.0;
         int sum = 0;
         for (size_t i = 0; i < itemWidths_.size(); ++i) {
-            itemWidths_[i] = std::max(44, static_cast<int>(naturalWidths[i] * scale));
+            itemWidths_[i] = std::max(38, static_cast<int>(naturalWidths[i] * scale));
             sum += itemWidths_[i];
         }
         // If minimum widths pushed us over budget, trim the widest items.
@@ -179,7 +179,7 @@ void CandidateWindow::ComputeCandidateLayout(int* outWidth, int* outHeight) {
             for (size_t i = 1; i < itemWidths_.size(); ++i) {
                 if (itemWidths_[i] > itemWidths_[widest]) widest = i;
             }
-            if (itemWidths_[widest] <= 40) break;
+            if (itemWidths_[widest] <= 36) break;
             --itemWidths_[widest];
             --sum;
         }
@@ -205,8 +205,8 @@ void CandidateWindow::ComputeToastLayout(int* width, int* height) const {
         textWidth = MeasureTextWidth(dc, wordFont_, toastText_);
         ReleaseDC(hwnd_, dc);
     }
-    if (width) *width = std::max(56, textWidth + 28);
-    if (height) *height = 40;
+    if (width) *width = std::max(48, textWidth + 22);
+    if (height) *height = 34;
 }
 
 void CandidateWindow::PlaceNear(const RECT& anchor, int width, int height, bool preferAbove) {
@@ -340,7 +340,7 @@ void CandidateWindow::PaintCandidates(HDC dc, const RECT& client) {
     for (size_t i = 0; i < words_.size() && i < itemWidths_.size(); ++i) {
         const int x = client.left + itemOffsets_[i];
         const int w = itemWidths_[i];
-        const RECT itemRect{x + 1, client.top + 5, x + w - 1, client.bottom - 5};
+        const RECT itemRect{x + 1, client.top + 3, x + w - 1, client.bottom - 3};
         const bool selected = static_cast<int>(i) == selected_;
 
         if (selected) {
@@ -348,7 +348,7 @@ void CandidateWindow::PaintCandidates(HDC dc, const RECT& client) {
             HPEN highlightPen = CreatePen(PS_SOLID, 1, kColorSelectedBackground);
             HGDIOBJ savedBrush = SelectObject(dc, highlight);
             HGDIOBJ savedPen = SelectObject(dc, highlightPen);
-            RoundRect(dc, itemRect.left, itemRect.top, itemRect.right, itemRect.bottom, 9, 9);
+            RoundRect(dc, itemRect.left, itemRect.top, itemRect.right, itemRect.bottom, 7, 7);
             SelectObject(dc, savedPen);
             SelectObject(dc, savedBrush);
             DeleteObject(highlightPen);
@@ -389,12 +389,12 @@ void CandidateWindow::PaintPager(HDC dc, const RECT& client) {
         POINT pts[3];
         if (pointsLeft) {
             pts[0] = {x, midY};
-            pts[1] = {x + 7, midY - 4};
-            pts[2] = {x + 7, midY + 4};
+            pts[1] = {x + 5, midY - 3};
+            pts[2] = {x + 5, midY + 3};
         } else {
-            pts[0] = {x + 7, midY};
-            pts[1] = {x, midY - 4};
-            pts[2] = {x, midY + 4};
+            pts[0] = {x + 5, midY};
+            pts[1] = {x, midY - 3};
+            pts[2] = {x, midY + 3};
         }
         HBRUSH brush = CreateSolidBrush(enabled ? kColorAccent : kColorDisabled);
         HGDIOBJ savedBrush = SelectObject(dc, brush);
@@ -406,7 +406,7 @@ void CandidateWindow::PaintPager(HDC dc, const RECT& client) {
     };
 
     drawTriangle(left + 2, true, pageIndex_ > 0);
-    drawTriangle(right - 9, false, pageIndex_ + 1 < pageCount_);
+    drawTriangle(right - 7, false, pageIndex_ + 1 < pageCount_);
 
     std::wstring pageText = std::to_wstring(pageIndex_ + 1) + L"/" + std::to_wstring(pageCount_);
     RECT textRect{left + kPagerArrowWidth, client.top, right - kPagerArrowWidth, client.bottom};

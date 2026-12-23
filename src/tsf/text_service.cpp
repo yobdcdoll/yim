@@ -333,6 +333,19 @@ HRESULT TextService::RunEditSession(ITfContext* context, const EditSession::Call
     return sessionResult;
 }
 
+void TextService::MoveSelectionToCompositionEnd(ITfContext* context, TfEditCookie ec) {
+    if (!context || !compositionRange_) return;
+    // Clone so the composition range itself keeps spanning the pinyin text.
+    ComPtr<ITfRange> caretRange;
+    if (FAILED(compositionRange_->Clone(&caretRange)) || !caretRange) return;
+    if (FAILED(caretRange->Collapse(ec, TF_ANCHOR_END))) return;
+    TF_SELECTION selection{};
+    selection.range = caretRange.Get();
+    selection.style.ase = TF_AE_END;
+    selection.style.fInterimChar = FALSE;
+    context->SetSelection(ec, 1, &selection);
+}
+
 void TextService::UpdateCaretFromView(ITfContext* context, TfEditCookie ec) {
     hasCaretRect_ = false;
     if (!context) return;
@@ -478,6 +491,9 @@ void TextService::StartOrUpdateComposition(ITfContext* context) {
             editResult = hrSet;
             return hrSet;
         }
+        // Keep the document caret at the end of the inline pinyin while composing
+        // (otherwise hosts can leave the caret blinking at the start of the composition).
+        MoveSelectionToCompositionEnd(ctx, ec);
         UpdateCaretFromView(ctx, ec);
         editResult = S_OK;
         return S_OK;
@@ -522,6 +538,7 @@ void TextService::CommitCandidate(int index) {
     const size_t candidateCount = candidates_.size();
     const bool pickedCandidate = index >= 0 && index < static_cast<int>(candidates_.size()) &&
                                  !candidates_[index].rawFallback;
+    const bool recordable = pickedCandidate && !candidates_[index].sentence;
     std::wstring word;
     std::wstring canonicalPinyin;
     if (pickedCandidate) {
@@ -586,7 +603,7 @@ void TextService::CommitCandidate(int index) {
     if (committed) {
         // Only real dictionary picks feed the personal frequency dictionary; raw-pinyin
         // fallbacks (no candidate available) must not pollute it.
-        if (pickedCandidate && lexiconInitialized_ && !canonicalPinyin.empty() && !word.empty()) {
+        if (recordable && lexiconInitialized_ && !canonicalPinyin.empty() && !word.empty()) {
             std::string error;
             if (!lexicon_.RecordCommit(canonicalPinyin, word, &error)) {
                 LogIme("RecordCommit warning: " + error);
@@ -719,7 +736,10 @@ bool TextService::IsShiftKey(WPARAM wParam) const {
 HRESULT TextService::OnSetFocus(BOOL fForeground) {
     if (!fForeground) {
         shiftTapCandidate_ = false;
-        candidateWindow_.Hide();
+        // Do not hide the candidate bar immediately when the thread loses foreground:
+        // screenshot tools (PrtSc) may capture the desktop only after taking focus.
+        // Freeze it briefly; OnCompositionTerminated refreezes/resets the timer if needed.
+        candidateWindow_.FreezeForCapture(2000);
     }
     return S_OK;
 }
@@ -1016,13 +1036,13 @@ HRESULT TextService::OnCompositionTerminated(TfEditCookie ec, ITfComposition* pC
         // harmlessly and the host keeps its existing text.
         std::wstring commitWord;
         std::wstring canonicalPinyin;
-        bool pickedCandidate = false;
+        bool recordable = false;
         if (!candidates_.empty() && selected_ >= 0 && selected_ < static_cast<int>(candidates_.size())) {
             const Candidate& chosen = candidates_[selected_];
             commitWord = chosen.word;
             if (!chosen.rawFallback) {
                 canonicalPinyin = chosen.pinyin;
-                pickedCandidate = true;
+                recordable = !chosen.sentence;
             }
         } else if (!input_.empty()) {
             commitWord = input_;
@@ -1061,8 +1081,8 @@ HRESULT TextService::OnCompositionTerminated(TfEditCookie ec, ITfComposition* pC
         candidates_.clear();
         selected_ = 0;
         hasCaretRect_ = false;
-        candidateWindow_.FreezeForCapture(1500);
-        if (SUCCEEDED(editResult) && pickedCandidate && lexiconInitialized_ && !canonicalPinyin.empty()) {
+        candidateWindow_.FreezeForCapture(2000);
+        if (SUCCEEDED(editResult) && recordable && lexiconInitialized_ && !canonicalPinyin.empty()) {
             std::string error;
             if (!lexicon_.RecordCommit(canonicalPinyin, commitWord, &error)) {
                 LogIme("RecordCommit warning after external termination: " + error);

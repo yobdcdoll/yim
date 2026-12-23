@@ -33,6 +33,7 @@ struct Candidate {
     bool exact = false;        // full pinyin key equals the typed input
     bool abbreviated = false;  // matched via initials / mixed full-pinyin + initials
     bool approximate = false;  // abbreviation used at least one fuzzy (inexact short) part
+    bool sentence = false;     // multi-word sentence/phrase conversion candidate
     bool rawFallback = false;  // synthesized by the TIP when no dictionary match exists
 };
 
@@ -63,6 +64,9 @@ public:
     // Kept large enough that precise prefixes / strict abbreviations (e.g. bbql -> 芭比Q了)
     // stay ahead of loose approximations, while fuzzy candidates still fill in when needed.
     static constexpr double kFuzzyPartPenalty = 150.0;
+    // Per-word cost for multi-word sentence segmentation: preferring fewer/longer words
+    // makes 你好+世界 beat 你+好+世界 when converting a whole pinyin sentence.
+    static constexpr double kSentenceWordPenalty = 1080.0;
     static constexpr double kPersonalWeight = 1000.0;
     static constexpr size_t kDefaultMaxCandidates = 9;
     static constexpr int kMaxPersonalCount = 1000000;
@@ -128,6 +132,8 @@ private:
     bool LoadBaseLocked(std::string* error);
     void RebuildBaseBuckets();
     void ReloadBaseIfChangedLocked();
+    // Multi-word sentence/phrase conversion over the full dictionary (full pinyin input).
+    std::vector<Candidate> BuildSentenceCandidatesLocked(const std::wstring& input, size_t maxSentences);
     bool LoadHotLocked(std::string* error);
     bool LoadPersonalLocked(std::string* error);
     bool SavePersonalLocked(std::string* error);
