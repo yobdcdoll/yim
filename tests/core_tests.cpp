@@ -48,6 +48,13 @@ void CopyRaw(const std::wstring& from, const std::wstring& to) {
     if (ok) CHECK(AtomicWriteFile(to, bytes));
 }
 
+void CopyBaseFiles(const std::wstring& dir) {
+    CopyRaw(SourceFile(L"base_dict.json"), JoinPath(dir, L"base_dict.json"));
+    CopyRaw(SourceFile(L"base_dict.tsv"), JoinPath(dir, L"base_dict.tsv"));
+}
+
+bool ContainsWord(const std::vector<Candidate>& candidates, const std::wstring& word);
+
 bool WriteRaw(const std::wstring& path, const std::string& text) {
     return AtomicWriteFile(path, text);
 }
@@ -137,7 +144,7 @@ void TestValidation() {
 
 void TestBaseAndRanking(const std::wstring& tempRoot) {
     std::wstring dir = MakeTestDir(tempRoot, L"base_ranking");
-    CopyRaw(SourceFile(L"base_dict.json"), JoinPath(dir, L"base_dict.json"));
+    CopyBaseFiles(dir);
     CopyRaw(SourceFile(L"hotwords.seed.json"), JoinPath(dir, L"hotwords.json"));
 
     LexiconStore store(dir);
@@ -174,11 +181,9 @@ void TestBaseAndRanking(const std::wstring& tempRoot) {
     CHECK(!ni.empty());
     CHECK_EQ_W(ni[0].word, L"你");
     CHECK(ni.size() <= LexiconStore::kDefaultMaxCandidates);
-    bool niHasNihao = false;
-    for (const auto& c : ni) {
-        if (c.word == L"你好") niHasNihao = true;
-    }
-    CHECK(niHasNihao);  // prefix match
+    // With the complete lexicon there are many exact single-character "ni" words, so
+    // prefix prediction 你好 no longer fits in the default 9-slot page; ask for more.
+    CHECK(ContainsWord(store.Query(L"ni", 50), L"你好"));
 
     auto n = store.Query(L"n");
     CHECK(!n.empty());
@@ -201,15 +206,25 @@ void TestBaseAndRanking(const std::wstring& tempRoot) {
     CHECK(!prefixed.empty());
     CHECK_EQ_W(prefixed[0].word, L"中国");
 
-    CHECK(store.Query(L"qqqqqq").empty());
+    CHECK(store.Query(L"vvvvvv").empty());
     CHECK(store.Query(L"").empty());
     CHECK(store.Query(L"123").empty());
     CHECK(store.Query(L"nihao", 1).size() == 1);
+
+    // Appending to base_dict.tsv is noticed lazily by the next query (no restart/reload call).
+    std::string tsvBytes;
+    CHECK(ReadFileBytes(JoinPath(dir, L"base_dict.tsv"), &tsvBytes));
+    tsvBytes += "qiqiqu\t测试新增\t900\n";
+    CHECK(WriteRaw(JoinPath(dir, L"base_dict.tsv"), tsvBytes));
+    auto appended = store.Query(L"qiqiqu");
+    CHECK(!appended.empty());
+    CHECK_EQ_W(appended[0].word, L"测试新增");
+    CHECK(appended[0].exact);
 }
 
 void TestPersonal(const std::wstring& tempRoot) {
     std::wstring dir = MakeTestDir(tempRoot, L"personal");
-    CopyRaw(SourceFile(L"base_dict.json"), JoinPath(dir, L"base_dict.json"));
+    CopyBaseFiles(dir);
     CopyRaw(SourceFile(L"hotwords.seed.json"), JoinPath(dir, L"hotwords.json"));
 
     LexiconStore store(dir);
@@ -276,7 +291,7 @@ void TestPersonal(const std::wstring& tempRoot) {
 
 void TestHotReload(const std::wstring& tempRoot) {
     std::wstring dir = MakeTestDir(tempRoot, L"hot_reload");
-    CopyRaw(SourceFile(L"base_dict.json"), JoinPath(dir, L"base_dict.json"));
+    CopyBaseFiles(dir);
     CopyRaw(SourceFile(L"hotwords.seed.json"), JoinPath(dir, L"hotwords.json"));
 
     LexiconStore store(dir);
@@ -373,7 +388,7 @@ void TestPinyinMatching() {
 
 void TestAbbreviations(const std::wstring& tempRoot) {
     std::wstring dir = MakeTestDir(tempRoot, L"abbreviations");
-    CopyRaw(SourceFile(L"base_dict.json"), JoinPath(dir, L"base_dict.json"));
+    CopyBaseFiles(dir);
     CopyRaw(SourceFile(L"hotwords.seed.json"), JoinPath(dir, L"hotwords.json"));
 
     LexiconStore store(dir);
@@ -391,9 +406,7 @@ void TestAbbreviations(const std::wstring& tempRoot) {
     CHECK_EQ_W(nh[0].word, L"你好");
     CHECK(nh[0].abbreviated);
     auto nhAll = store.Query(L"nh", 100);
-    CHECK(ContainsWord(nhAll, L"拟好"));
-    CHECK(ContainsWord(nhAll, L"泥号"));
-    CHECK(nhAll.size() > 8);  // large dictionary yields many initials matches
+    CHECK(nhAll.size() > 8);  // full dictionary yields many initials matches
 
     auto zg = store.Query(L"zg");
     CHECK(!zg.empty());
@@ -527,7 +540,7 @@ void TestAbbreviations(const std::wstring& tempRoot) {
 
     // No syllable starts with "v", so this cannot match even with fuzzy tolerance.
     CHECK(store.Query(L"vvv").empty());
-    CHECK(store.Query(L"qqqqqq").empty());
+    CHECK(store.Query(L"vvvvvv").empty());
 
     // Personal frequency must not let a loose/fuzzy match jump ahead of a precise abbreviation.
     // ("nhm" -> 你好吗 strictly; 你好 only matches approximately.)

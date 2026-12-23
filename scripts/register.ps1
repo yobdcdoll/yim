@@ -41,7 +41,7 @@ $srcDll = Join-Path $BuildDir "YimIme.dll"
 $srcService = Join-Path $BuildDir "yim_service.exe"
 $srcTipctl = Join-Path $BuildDir "yim_tipctl.exe"
 $srcData = Join-Path $root "data"
-foreach ($required in @($srcDll, $srcService, (Join-Path $srcData "base_dict.json"), (Join-Path $srcData "hotwords.seed.json"))) {
+foreach ($required in @($srcDll, $srcService, (Join-Path $srcData "base_dict.json"), (Join-Path $srcData "base_dict.tsv"), (Join-Path $srcData "hotwords.seed.json"))) {
     if (-not (Test-Path $required)) {
         Write-Error "Missing build input: $required. Run scripts\build.ps1 first."
         exit 1
@@ -121,6 +121,9 @@ if (Test-Path $srcTipctl) {
 
 # 4. Install data files; never overwrite the user's personal dictionary or current hotword snapshot.
 Copy-Item -Path (Join-Path $srcData "base_dict.json") -Destination (Join-Path $dataDir "base_dict.json") -Force
+if (Test-Path (Join-Path $srcData "base_dict.tsv")) {
+    Copy-Item -Path (Join-Path $srcData "base_dict.tsv") -Destination (Join-Path $dataDir "base_dict.tsv") -Force
+}
 Copy-Item -Path (Join-Path $srcData "hotwords.seed.json") -Destination (Join-Path $dataDir "hotwords.seed.json") -Force
 foreach ($sample in @("hotwords.v2.sample.json")) {
     $sampleSrc = Join-Path $srcData $sample

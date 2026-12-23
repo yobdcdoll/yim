@@ -100,6 +100,7 @@ $dataDir = Join-Path $workDir "data"
 $logDir = Join-Path $workDir "logs"
 New-Item -ItemType Directory -Force -Path $workDir, $dataDir, $logDir | Out-Null
 Copy-Item (Join-Path $root "data\base_dict.json") (Join-Path $dataDir "base_dict.json") -Force
+Copy-Item (Join-Path $root "data\base_dict.tsv") (Join-Path $dataDir "base_dict.tsv") -Force
 Copy-Item (Join-Path $root "data\hotwords.seed.json") (Join-Path $dataDir "hotwords.json") -Force
 
 $testBase = "YIM_Smoke_$guid"
@@ -282,7 +283,7 @@ try {
   Save-Shot (Join-Path $ArtifactDir "shot_paging_page2.png")
   [NativeInput]::Tap(0x33)  # '3'
   Start-Sleep -Milliseconds 450
-  Check "paging-digit" (Get-Text $doc) "你好世界拟好abczhonggo提个建议品饮品饮你好"
+  Check "paging-digit" (Get-Text $doc) "你好世界拟好abczhonggo提个建议品饮品饮倪"
 
   # 10. paging + moving highlight: shi -> PageDown -> Down -> Space selects 世
   [NativeInput]::TypeAscii("shi")
@@ -293,7 +294,7 @@ try {
   Start-Sleep -Milliseconds 200
   [NativeInput]::Tap(0x20)  # Space
   Start-Sleep -Milliseconds 450
-  Check "paging-arrow-commit" (Get-Text $doc) "你好世界拟好abczhonggo提个建议品饮品饮你好十"
+  Check "paging-arrow-commit" (Get-Text $doc) "你好世界拟好abczhonggo提个建议品饮品饮倪史"
 
   # 11. PageUp returns to first page: ni -> PageDown -> PageUp -> Space commits 你
   [NativeInput]::TypeAscii("ni")
@@ -304,14 +305,14 @@ try {
   Start-Sleep -Milliseconds 200
   [NativeInput]::Tap(0x20)  # Space
   Start-Sleep -Milliseconds 450
-  Check "pageup-commit" (Get-Text $doc) "你好世界拟好abczhonggo提个建议品饮品饮你好十你"
+  Check "pageup-commit" (Get-Text $doc) "你好世界拟好abczhonggo提个建议品饮品饮倪史倪"
 
   # 12. Enter with candidates available commits raw letters (not the highlighted candidate)
   [NativeInput]::TypeAscii("zhongguo")
   Start-Sleep -Milliseconds 400
   [NativeInput]::Tap(0x0D)
   Start-Sleep -Milliseconds 450
-  Check "enter-raw-with-candidates" (Get-Text $doc) "你好世界拟好abczhonggo提个建议品饮品饮你好十你zhongguo"
+  Check "enter-raw-with-candidates" (Get-Text $doc) "你好世界拟好abczhonggo提个建议品饮品饮倪史倪zhongguo"
 
   # 13. Down arrow + space selects second candidate
   [NativeInput]::TypeAscii("shijie")
@@ -320,14 +321,14 @@ try {
   Start-Sleep -Milliseconds 200
   [NativeInput]::Tap(0x20)
   Start-Sleep -Milliseconds 500
-  Check "arrow-select-second" (Get-Text $doc) "你好世界拟好abczhonggo提个建议品饮品饮你好十你zhongguo使节"
+  Check "arrow-select-second" (Get-Text $doc) "你好世界拟好abczhonggo提个建议品饮品饮倪史倪zhongguo使节"
 
   # 14. Chinese punctuation: comma while composing commits candidate and inserts full-width comma
   [NativeInput]::TypeAscii("women")
   Start-Sleep -Milliseconds 350
   [NativeInput]::Tap(0xBC)  # VK_OEM_COMMA
   Start-Sleep -Milliseconds 450
-  Check "punct-comma-after-commit" (Get-Text $doc) "你好世界拟好abczhonggo提个建议品饮品饮你好十你zhongguo使节我们，"
+  Check "punct-comma-after-commit" (Get-Text $doc) "你好世界拟好abczhonggo提个建议品饮品饮倪史倪zhongguo使节我们，"
 
   [NativeInput]::Tap(0xBE)  # period
   Start-Sleep -Milliseconds 250
@@ -356,7 +357,7 @@ try {
   [NativeInput]::ShiftTap(0xBF)  # ?
   Start-Sleep -Milliseconds 300
   $quotes = [string][char]0x2018 + [char]0x2019 + [char]0x201C + [char]0x201D
-  Check "punct-fullwidth" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮你好十你zhongguo使节我们，。；：！（）" + $quotes + "《》？")
+  Check "punct-fullwidth" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮倪史倪zhongguo使节我们，。；：！（）" + $quotes + "《》？")
 
   # 15. Ctrl+. toggles English punctuation; toggle back to Chinese
   [NativeInput]::CtrlTap(0xBE)
@@ -371,7 +372,7 @@ try {
   Start-Sleep -Milliseconds 300
   [NativeInput]::Tap(0xBC)
   Start-Sleep -Milliseconds 350
-  Check "punct-english-toggle" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮你好十你zhongguo使节我们，。；：！（）" + $quotes + "《》？,.;，")
+  Check "punct-english-toggle" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮倪史倪zhongguo使节我们，。；：！（）" + $quotes + "《》？,.;，")
 
   # 16. Abbreviations (initials), mixed full-pinyin + initials, hotword shorthands
   [NativeInput]::TypeAscii("wsm")
@@ -379,7 +380,7 @@ try {
   Save-Shot (Join-Path $ArtifactDir "shot_abbrev_wsm.png")
   [NativeInput]::Tap(0x20)
   Start-Sleep -Milliseconds 450
-  Check "abbrev-wsm" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮你好十你zhongguo使节我们，。；：！（）" + $quotes + "《》？,.;，为什么")
+  Check "abbrev-wsm" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮倪史倪zhongguo使节我们，。；：！（）" + $quotes + "《》？,.;，为什么")
 
   [NativeInput]::TypeAscii("nh")
   Start-Sleep -Milliseconds 450
@@ -390,13 +391,13 @@ try {
   Start-Sleep -Milliseconds 400
   [NativeInput]::Tap(0x20)
   Start-Sleep -Milliseconds 450
-  Check "abbrev-nh-nhao" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮你好十你zhongguo使节我们，。；：！（）" + $quotes + "《》？,.;，为什么你好你好")
+  Check "abbrev-nh-nhao" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮倪史倪zhongguo使节我们，。；：！（）" + $quotes + "《》？,.;，为什么你好你好")
 
   [NativeInput]::TypeAscii("weism")
   Start-Sleep -Milliseconds 450
   [NativeInput]::Tap(0x20)
   Start-Sleep -Milliseconds 450
-  Check "mixed-weism" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮你好十你zhongguo使节我们，。；：！（）" + $quotes + "《》？,.;，为什么你好你好为什么")
+  Check "mixed-weism" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮倪史倪zhongguo使节我们，。；：！（）" + $quotes + "《》？,.;，为什么你好你好为什么")
 
   [NativeInput]::TypeAscii("nhm")
   Start-Sleep -Milliseconds 350
@@ -410,7 +411,7 @@ try {
   Start-Sleep -Milliseconds 350
   [NativeInput]::Tap(0x20)
   Start-Sleep -Milliseconds 450
-  Check "abbrev-nhm-zhg-zg" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮你好十你zhongguo使节我们，。；：！（）" + $quotes + "《》？,.;，为什么你好你好为什么你好吗中国中国")
+  Check "abbrev-nhm-zhg-zg" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮倪史倪zhongguo使节我们，。；：！（）" + $quotes + "《》？,.;，为什么你好你好为什么你好吗中国中国")
 
   [NativeInput]::TypeAscii("bzd")
   Start-Sleep -Milliseconds 350
@@ -428,7 +429,7 @@ try {
   Start-Sleep -Milliseconds 400
   [NativeInput]::Tap(0x20)
   Start-Sleep -Milliseconds 450
-  Check "abbrev-bzd-zd-hotwords" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮你好十你zhongguo使节我们，。；：！（）" + $quotes + "《》？,.;，为什么你好你好为什么你好吗中国中国不知道知道尊嘟假嘟芭比Q了")
+  Check "abbrev-bzd-zd-hotwords" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮倪史倪zhongguo使节我们，。；：！（）" + $quotes + "《》？,.;，为什么你好你好为什么你好吗中国中国不知道知道尊嘟假嘟芭比Q了")
 
   # 17. Unknown input still shows a candidate bar with the raw letters as the only item
   [NativeInput]::TypeAscii("vvvvv")
@@ -436,10 +437,10 @@ try {
   Save-Shot (Join-Path $ArtifactDir "shot_raw_fallback.png")
   [NativeInput]::Tap(0x20)
   Start-Sleep -Milliseconds 450
-  Check "raw-fallback-space" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮你好十你zhongguo使节我们，。；：！（）" + $quotes + "《》？,.;，为什么你好你好为什么你好吗中国中国不知道知道尊嘟假嘟芭比Q了vvvvv")
+  Check "raw-fallback-space" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮倪史倪zhongguo使节我们，。；：！（）" + $quotes + "《》？,.;，为什么你好你好为什么你好吗中国中国不知道知道尊嘟假嘟芭比Q了vvvvv")
 
   # 18. "sm" now yields many candidates (large common-word dictionary); Esc cancels cleanly
-  $textBase = "你好世界拟好abczhonggo提个建议品饮品饮你好十你zhongguo使节我们，。；：！（）" + $quotes + "《》？,.;，为什么你好你好为什么你好吗中国中国不知道知道尊嘟假嘟芭比Q了vvvvv"
+  $textBase = "你好世界拟好abczhonggo提个建议品饮品饮倪史倪zhongguo使节我们，。；：！（）" + $quotes + "《》？,.;，为什么你好你好为什么你好吗中国中国不知道知道尊嘟假嘟芭比Q了vvvvv"
   [NativeInput]::TypeAscii("sm")
   Start-Sleep -Milliseconds 500
   Save-Shot (Join-Path $ArtifactDir "shot_sm.png")

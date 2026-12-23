@@ -47,6 +47,21 @@ std::wstring LexiconStore::BasePath() const {
     return JoinPath(dataDir_, L"base_dict.json");
 }
 
+std::wstring LexiconStore::BaseTsvPath() const {
+    return JoinPath(dataDir_, L"base_dict.tsv");
+}
+
+void LexiconStore::RebuildBaseBuckets() {
+    for (auto& bucket : baseBuckets_) bucket.clear();
+    for (auto& kv : base_) {
+        if (kv.first.empty()) continue;
+        const wchar_t c = kv.first[0];
+        if (c >= L'a' && c <= L'z') {
+            baseBuckets_[static_cast<size_t>(c - L'a')].push_back(&kv);
+        }
+    }
+}
+
 std::wstring LexiconStore::HotPath() const {
     return JoinPath(dataDir_, L"hotwords.json");
 }
@@ -120,6 +135,19 @@ bool LexiconStore::LoadBaseLocked(std::string* error) {
     if (!entries || !entries->IsArray()) return fail("missing entries array");
 
     std::unordered_map<std::wstring, std::vector<BaseEntry>> next;
+    next.reserve(300000);
+    auto addEntry = [&next](const std::wstring& pinyin, std::wstring word, double weight) {
+        auto& bucket = next[pinyin];
+        for (BaseEntry& existing : bucket) {
+            if (existing.word == word) {
+                existing.weight = std::max(existing.weight, weight);
+                return false;
+            }
+        }
+        bucket.push_back(BaseEntry{std::move(word), weight});
+        return true;
+    };
+
     size_t count = 0;
     for (const JsonValue& item : entries->Items()) {
         if (!item.IsObject()) continue;
@@ -131,24 +159,95 @@ bool LexiconStore::LoadBaseLocked(std::string* error) {
         if (!IsValidNormalizedPinyin(pinyin) || word.empty()) continue;
         double weight = JsonNumber(item, "weight", 100.0);
         if (!(weight >= 0.0)) weight = 0.0;
-        auto& bucket = next[pinyin];
-        bool merged = false;
-        for (BaseEntry& existing : bucket) {
-            if (existing.word == word) {
-                existing.weight = std::max(existing.weight, weight);
-                merged = true;
-                break;
-            }
-        }
-        if (!merged) bucket.push_back(BaseEntry{word, weight});
+        addEntry(pinyin, std::move(word), weight);
         ++count;
     }
+
+    // Optional complete lexicon (generated from jieba frequencies): TSV lines
+    // "pinyin<TAB>word<TAB>weight"; '#' starts a comment line.
+    const std::wstring tsvPath = BaseTsvPath();
+    std::string tsvBytes;
+    if (ReadFileBytes(tsvPath, &tsvBytes)) {
+        size_t pos = 0;
+        const size_t total = tsvBytes.size();
+        while (pos < total) {
+            size_t end = tsvBytes.find('\n', pos);
+            if (end == std::string::npos) end = total;
+            size_t lineEnd = end;
+            if (lineEnd > pos && tsvBytes[lineEnd - 1] == '\r') --lineEnd;
+            if (lineEnd > pos && tsvBytes[pos] != '#') {
+                const size_t t1 = tsvBytes.find('\t', pos);
+                const size_t t2 = (t1 != std::string::npos && t1 < lineEnd) ? tsvBytes.find('\t', t1 + 1)
+                                                                             : std::string::npos;
+                if (t1 != std::string::npos && t2 != std::string::npos && t2 < lineEnd) {
+                    std::wstring pinyin;
+                    pinyin.reserve(t1 - pos);
+                    bool ok = true;
+                    for (size_t i = pos; i < t1; ++i) {
+                        unsigned char c = static_cast<unsigned char>(tsvBytes[i]);
+                        if (c >= 'A' && c <= 'Z') c = static_cast<unsigned char>(c - 'A' + 'a');
+                        if (c < 'a' || c > 'z') {
+                            ok = false;
+                            break;
+                        }
+                        pinyin.push_back(static_cast<wchar_t>(c));
+                    }
+                    double weight = 0.0;
+                    bool hasDigit = false;
+                    bool fraction = false;
+                    double scale = 0.1;
+                    if (ok && !pinyin.empty()) {
+                        for (size_t i = t2 + 1; i < lineEnd; ++i) {
+                            const char c = tsvBytes[i];
+                            if (c >= '0' && c <= '9') {
+                                hasDigit = true;
+                                if (!fraction) {
+                                    weight = weight * 10.0 + static_cast<double>(c - '0');
+                                } else {
+                                    weight += static_cast<double>(c - '0') * scale;
+                                    scale *= 0.1;
+                                }
+                            } else if (c == '.' && !fraction) {
+                                fraction = true;
+                            } else {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (ok && hasDigit && weight >= 0.0) {
+                        std::wstring word =
+                            Utf8ToWide(std::string_view(tsvBytes).substr(t1 + 1, t2 - t1 - 1));
+                        if (!word.empty()) {
+                            addEntry(pinyin, std::move(word), weight);
+                            ++count;
+                        }
+                    }
+                }
+            }
+            pos = end + 1;
+        }
+    }
+
     if (next.empty()) return fail("dictionary has no valid entries");
     base_ = std::move(next);
     baseEntryCount_ = count;
     baseStamp_ = GetFileStamp(path);
+    baseTsvStamp_ = GetFileStamp(tsvPath);
     baseLoaded_ = true;
+    RebuildBaseBuckets();
     return true;
+}
+
+void LexiconStore::ReloadBaseIfChangedLocked() {
+    if (dataDir_.empty()) return;
+    const FileStamp stamp = GetFileStamp(BaseTsvPath());
+    if (stamp == baseTsvStamp_) return;
+    std::string error;
+    if (!LoadBaseLocked(&error)) {
+        // Keep serving the previous snapshot; wait for the next file change.
+        baseTsvStamp_ = stamp;
+    }
 }
 
 bool LexiconStore::ValidateHotwordsDocument(const JsonValue& doc, HotwordsValidation* out,
@@ -394,6 +493,7 @@ bool LexiconStore::SavePersonalLocked(std::string* error) {
 
 std::vector<Candidate> LexiconStore::Query(const std::wstring& rawInput, size_t maxCandidates) {
     std::lock_guard<std::mutex> lock(mutex_);
+    ReloadBaseIfChangedLocked();
     ReloadHotIfChangedLocked();
 
     std::vector<Candidate> results;
@@ -408,7 +508,7 @@ std::vector<Candidate> LexiconStore::Query(const std::wstring& rawInput, size_t 
         int fuzzyParts = 0;
     };
     std::unordered_map<std::wstring, KeyMatch> keyMatches;
-    keyMatches.reserve(base_.size() + hot_.size() + 16);
+    keyMatches.reserve(1024 + hot_.size());
     auto classify = [&](const std::wstring& key) -> KeyMatch {
         auto it = keyMatches.find(key);
         if (it != keyMatches.end()) return it->second;
@@ -484,10 +584,12 @@ std::vector<Candidate> LexiconStore::Query(const std::wstring& rawInput, size_t 
         }
     };
 
-    for (const auto& kv : base_) {
-        const KeyMatch match = classify(kv.first);
+    // Every match form starts with the same initial letter, so only the matching
+    // first-letter bucket of the (large) base lexicon needs to be examined.
+    for (const auto* kv : baseBuckets_[static_cast<size_t>(input[0] - L'a')]) {
+        const KeyMatch match = classify(kv->first);
         if (match.kind == MatchKind::None) continue;
-        for (const BaseEntry& e : kv.second) add(kv.first, match, e.word, e.weight, 0.0, 0, 0);
+        for (const BaseEntry& e : kv->second) add(kv->first, match, e.word, e.weight, 0.0, 0, 0);
     }
     for (const auto& kv : hot_) {
         const KeyMatch match = classify(kv.first);
@@ -521,7 +623,10 @@ std::vector<Candidate> LexiconStore::Query(const std::wstring& rawInput, size_t 
         if (c.personalCount > 0 && !c.approximate) {
             c.personalBoost = kPersonalWeight * std::log2(1.0 + static_cast<double>(c.personalCount));
         }
-        c.score = c.baseWeight + c.hotWeight + c.personalBoost + acc.adjust;
+        // A hotword overrides the base weight of the same word instead of stacking on top
+        // of it, so a hotword for a long word cannot outrank core prefix candidates just
+        // by combining both weights (e.g. "n" should still surface 你 first, not 内卷).
+        c.score = std::max(c.baseWeight, c.hotWeight) + c.personalBoost + acc.adjust;
         results.push_back(std::move(c));
     }
 

@@ -78,4 +78,7 @@ if(YIM_BUILD_TESTS)
   target_link_libraries(yim_core_tests PRIVATE yim_core yim_common)
   target_compile_definitions(yim_core_tests PRIVATE YIM_SOURCE_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
   add_test(NAME core_tests COMMAND yim_core_tests)
+
+  add_executable(yim_lexquery tests/lexquery.cpp)
+  target_link_libraries(yim_lexquery PRIVATE yim_core yim_common)
 endif()

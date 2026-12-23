@@ -15,7 +15,7 @@ YIM 是一个从零开发的 Windows x64 TSF（Text Services Framework）中文�
 - **横向候选栏**：无焦点弹出窗（`WS_EX_NOACTIVATE`），每页 5 个候选，选中项高亮，多页时右侧显示 `‹ 页码/总页数 ›`；不会抢走宿主窗口焦点。
 - **微软拼音风格的操作**：空格/数字选词、上下键移动高亮、PageUp/PageDown（以及 `-`/`=`）翻页、回车上屏原始字母、退格编辑、Esc 取消、轻按 Shift 切换中英文、Ctrl+Space 切换中英文、Ctrl+. 切换中英文标点、中文全角标点（含成对引号开合）。
 - **全拼、缩写、混合输入统一支持**：同一个候选引擎同时支持全拼（`weishenme` / `nihao` / `zhongguo`）、纯首字母缩写（`wsm` / `nh` / `zhg` / `zg` / `bzd` / `zdjd`）以及两者混合（`nhao`、`weism`、`zhguo`、`nhma`、`zhongg`）；按音节前缀做动态规划匹配，能自动处理多音节切分歧义（如 `xian` = `xian` 或 `xi+an`、`fangan` = `fan+gan` 或 `fang+an`）；对长度 ≤2 的输入段支持近似容错（如 `juru` 首选全拼精确词「沮洳」，并给出 进入/加入/假如/卷入/介入/近日… 等多候选）。
-- **本地词库层 + 候选排序**：基础词典（`base_dict.json`，**18,953 条**：478 条人工整理 + 18,475 条由 jieba 词频与 pypinyin/pinyin-pro 读音数据生成，来源与许可证见 `data/THIRD_PARTY_NOTICES.md`）、热词增量快照（`hotwords.json`，由后台服务原子替换）、个人词频（`personal.json`，记录上屏词及次数）。全拼精确匹配优先；其余普通前缀匹配与缩写/混合匹配按分数统一排序（严格缩写比同权重前缀低 40 分，近似缩写每个模糊段再低 30 分），个人词频会实时提升候选排序（近似匹配不加成，避免噪音压过精确候选），跨进程重启后仍然生效。
+- **本地词库层 + 候选排序**：基础词典**共 347,184 条** = `base_dict.json` 478 条人工整理核心词 + `base_dict.tsv` 346,706 条由 **jieba 全量中文词表**（1–6 字，按词频权重；不再只截取前 1.8 万）与 pypinyin/pinyin-pro 读音数据生成（来源与许可证见 `data/THIRD_PARTY_NOTICES.md`）；热词增量快照（`hotwords.json`，由后台服务原子替换）；个人词频（`personal.json`，记录上屏词及次数）。全拼精确匹配优先；其余普通前缀匹配与缩写/混合匹配按分数统一排序（严格缩写比同权重前缀低 40 分，近似缩写每个模糊段再低 150 分），热度与基础权重取 `max` 而不叠加；个人词频会实时提升候选排序（近似匹配不加成），跨进程重启后仍然生效。
 - **未知输入始终有候选栏**：没有任何词典/缩写命中时，候选栏显示原始字母作为唯一候选（如 `vvvvv` → `1 vvvvv`），空格/回车直接上屏字母且不写入个人词库。
 - **独立后台服务 `yim_service.exe`**：轮询本地文件或 HTTP(S) 热词源，校验后原子写入 `hotwords.json`；通过命名管道 `\\.\pipe\yim_service_v1` 提供 `ping/status/refresh/shutdown` IPC。**WinHTTP 联网只存在于这个 exe 中**。
 - **PrtSc / 焦点丢失保护**：组合中按 PrtSc 时 TIP 会吃掉该键；但 Windows 的截图浮层是系统级钩子，TSF 无法阻止其抢焦点。一旦发生外部终止（截图浮层、切窗口、鼠标点到别处），TIP 会在 `OnCompositionTerminated` 中用 TSF 给的编辑 cookie 把当前高亮候选提交到文档（如 `kandao` → 看到），不再留下原始拼音 `kandao`；若无法编辑则安全回退。
@@ -65,7 +65,8 @@ D:\workspace\yim
 ├─ README.md
 ├─ .gitignore                      # 排除 build/、out/、local/、*.user、personal.json 等
 ├─ data/
-│  ├─ base_dict.json               # 基础词典（18,953 条，UTF-8 JSON）
+│  ├─ base_dict.json               # 人工整理核心词（478 条，UTF-8 JSON，可读可维护）
+│  ├─ base_dict.tsv                # jieba 全量中文词表生成的扩展词典（346,706 条，TSV，~8 MB）
 │  ├─ THIRD_PARTY_NOTICES.md       # 生成词库所用词频/拼音数据的 MIT 许可声明
 │  ├─ hotwords.seed.json           # 热词种子快照（version 1，16 条）
 │  └─ hotwords.v2.sample.json      # 增量更新演示源（version 2，21 条）
@@ -102,7 +103,8 @@ D:\workspace\yim
 │  └─ tools/
 │     └─ yim_tipctl.cpp            # list/info/activate/deactivate/enable/disable Profile 工具
 └─ tests/
-   ├─ core_tests.cpp               # 262 项断言：JSON、校验、排序、缩写/混合/近似容错、词库覆盖、个人词库、热词热加载
+   ├─ core_tests.cpp               # 268 项断言：JSON、校验、排序、缩写/混合/近似容错、全量词库覆盖、个人词库、热词热加载
+   ├─ lexquery.cpp                 # 开发诊断：按 TIP 相同逻辑查询词库并打印分数/匹配类型
    └─ gui_smoke.ps1                # 记事本端到端冒烟（SendInput + UIAutomation）
 ```
 
@@ -189,7 +191,7 @@ powershell -ExecutionPolicy Bypass -File scripts\register.ps1
    - **为什么用哈希文件名**：TSF DLL 会被加载进所有有输入焦点的进程（资源管理器、浏览器、终端、IM 等），文件会被锁住。内容哈希命名让新进程立即用上新版本，已运行进程继续用旧 DLL，不必先杀进程；下次注册时会尽力清理未占用的旧哈希文件。
    - 同时会尽力复制一份到 `bin\YimIme.dll` 便于查找；若被占用会跳过（注册表始终指向哈希文件）。
 3. 复制 `yim_service.exe`、`yim_tipctl.exe` 到 `%LOCALAPPDATA%\YIM\bin\`。
-4. 复制/更新 `data\base_dict.json`、`hotwords.seed.json`、`hotwords.v2.sample.json`；**不覆盖**已有的 `hotwords.json` 和 `personal.json`。
+4. 复制/更新 `data\base_dict.json`、`data\base_dict.tsv`（全量扩展词典）、`hotwords.seed.json`、`hotwords.v2.sample.json`；**不覆盖**已有的 `hotwords.json` 和 `personal.json`。
 5. 可选 `-NoStartService` 不启动服务；`-Autostart` 写入 `HKCU\...\Run\YIMService` 实现登录自启。
 6. 默认启动后台服务并等待 `ping` 成功。
 
@@ -244,10 +246,10 @@ powershell -ExecutionPolicy Bypass -File scripts\unregister.ps1 -RemoveFiles   #
 11. 缩写与混合输入（上屏后重新打开任意新进程；旧进程可能需要重启）：
     - 纯缩写：`wsm` → 为什么，`nh` → 你好，`zhg` / `zg` → 中国，`bzd` → 不知道，`nhm` → 你好吗，`zd` → 知道，`zdjd` → 尊嘟假嘟，`bbql` → 芭比Q了。
     - 混合：`nhao` → 你好（首字母 + 全拼），`weism` → 为什么（全拼 + 首字母 + 首字母），`zhguo` → 中国，`zhongg` → 中国（全拼前缀，微软式渐进输入）。
-    - 输入 `zzzzz` 等无匹配内容时，候选栏仍会弹出 `1 zzzzz`，空格/回车按原始字母上屏。
-    - 缩写/混合与全拼共用候选排序：如 `sh` 同时有全拼前缀（是/时/…）和缩写（上海 shanghai、时候 shihou），按权重统一排序；`nh` 下「你好」通常排第一，`拟好`、`泥号` 也可见。
-    - 全拼精确 + 近似容错：`juru` 是「沮洳」的全拼（ju+ru），所以第 1 候选是 `沮洳`；随后容错给出 `进入`、`近日`、`加入`、`竟然`、`金融`、`居然`、`假如`、`卷入`、`介入`… 等多页候选（`ju` 作为 2 字母短段还容错匹配 `jia`/`jin`/`jie` 等，`ru` 匹配 `ru`/`ran`/`ren` 等；严格匹配的 `卷入 juan+ru` 仍保留）。
-12. 大词库效果：输入 `kandao` → `看到`；输入 `sm` → 第 1 页 `1 什么 2 甚么 3 说明 4 生命 5 上面`，右侧显示 `‹ 1/10 ›`，可继续翻页查看 `神秘`、`数码`、`扫描`、`睡眠` 等候选；输入 `yh`/`yy` 可看到 `银行`/`音乐`。
+    - 输入 `vvvvv` 等无匹配内容时，候选栏仍会弹出 `1 vvvvv`，空格/回车按原始字母上屏（`zzzzz` 会近似命中「自治州」）。
+    - 缩写/混合与全拼共用候选排序：如 `sh` 同时有全拼前缀（是/时/…）和缩写（上海 shanghai、时候 shihou），按权重统一排序；`nh` 下「你好」排第一，后面还有南海、南湖、女孩等。
+    - 全拼精确 + 近似容错：`juru` 是「沮洳」的全拼（ju+ru），所以第 1 候选是 `沮洳`；第 2 是生僻词 `沮洳`（同为 juru 精确词），随后是 `卷入`（严格 juan+ru）以及容错给出的 `进入`、`加入`、`居然`、`军人`、`假如`、`尖锐`、`介入`… 等多页候选（`ju` 作为 2 字母短段还容错匹配 `jia`/`jin`/`jie` 等，`ru` 匹配 `ru`/`ran`/`ren` 等）。
+12. 全量词库效果：输入 `kandao` → `看到`（后面还有砍刀、砍倒、砍到等）；输入 `sm` → 第 1 页 `1 什么 2 甚么 3 说明 4 生命 5 上面`，右侧显示 `‹ 1/10 ›`，翻页可见 `市民、声明、沙漠、神秘、睡眠、数码、扫描` 等；输入 `yh`/`yy` 可看到 `银行`/`音乐`。
 13. PrtSc 与焦点丢失：组合 `kandao` 时按 `PrtSc`，Windows 11 截图浮层会抢焦点（TSF 无法阻止系统级截图钩子），YIM 会在组合被外部终止时把当前高亮候选「看到」提交进文档，不会把原始拼音 `kandao` 留在文档里；关闭浮层后即可继续输入。若在 Windows 设置中关闭“使用 PrtSc 键打开截图工具”，组合中的 PrtSc 会被 YIM 吞掉，组合与候选栏保持不中断（截图可在上屏后再按）。在组合中切换窗口或点击别处，同样按“提交当前高亮候选”处理。
 
 ### 按键与行为（对齐 Microsoft 拼音的常用操作）
@@ -287,12 +289,13 @@ powershell -ExecutionPolicy Bypass -File scripts\unregister.ps1 -RemoveFiles   #
 
 | 文件 | 写入方 | 说明 |
 |---|---|---|
-| `base_dict.json` | 安装包 | 基础词典：`entries[{pinyin, word, weight}]` |
+| `base_dict.json` | 安装包 | 人工整理的基础词：`entries[{pinyin, word, weight}]`（478 条，JSON） |
+| `base_dict.tsv` | 安装包 | 全量扩展词典：每行 `pinyin<TAB>word<TAB>weight`，`#` 开头为注释；由 jieba 全量中文词表生成（346,706 条，可选；缺失时只用 JSON 核心词） |
 | `hotwords.json` | **仅 `yim_service.exe`** | 热词快照：`{schema:1, version, updated_at, source, entries[{pinyin, word, weight, source}]}` |
 | `personal.json` | TIP | 个人词频：`{schema:1, updated_at, entries[{pinyin, word, count, last_used}]}` |
 | `service.state.json` | 服务 | 最近一次检查/更新结果快照，供诊断 |
 
-`base_dict.json` 与 `hotwords.json` 加载时去重同 `(pinyin, word)` 的条目（取较大 weight）。热词文件缺失是合法状态（只用基础词库）；热词文件损坏时保留上一份可用快照并在 `Stats().hotError` / 日志中报告。
+`base_dict.json`、`base_dict.tsv` 与 `hotwords.json` 加载时去重同 `(pinyin, word)` 的条目（取较大 weight）；同一词同时有基础权重与热词权重时按 `max(baseWeight, hotWeight)` 计算，不重复叠加（避免长词热词双倍权重压过核心单字）。热词文件缺失是合法状态（只用基础词库）；热词文件损坏时保留上一份可用快照并在 `Stats().hotError` / 日志中报告。
 
 ### 8.2 查询与排序（全拼 / 缩写 / 混合）
 
@@ -310,27 +313,29 @@ powershell -ExecutionPolicy Bypass -File scripts\unregister.ps1 -RemoveFiles   #
 
   - 若一个词条同时满足「普通前缀」和「缩写」（如 `sh` 之于 `shanghai` 上海、`shihou` 时候），取调整分更高的一种；`sh` 对上海/时候按缩写（-40）优于普通前缀（-12×6=-72）。
   - 非纯拼音的热词键（如 `yyds`、`shuanq`、`babiqle`、`citywalk`）整体无法按音节切分时，退化为逐字母音节，保证完整拼写仍可精确/前缀命中，`shuanq` 还能按 `shuan+q` 匹配 `sq`。
-  - 同 `(pinyin, word)` 合并基础/热词/个人三类权重。
+  - 同 `(pinyin, word)` 合并基础/热词/个人三类来源；基础权重与热词权重取 `max(baseWeight, hotWeight)`，不叠加。
 
-- **排序规则**：全拼精确匹配（`exact`）整体排在所有非精确匹配之前；其余候选（普通前缀、严格缩写/混合、近似缩写）按分数统一降序，同分时普通前缀优先，其次严格匹配优先于近似匹配。近似匹配（`fuzzyParts > 0`）**不计个人词频加成**，避免宽松匹配借个人词频压过精确缩写（例如 `nhm` 仍优先「你好吗」而非模糊命中的「你好」）：
+- **排序规则**：全拼精确匹配（`exact`）整体排在所有非精确匹配之前；其余候选（普通前缀、严格缩写/混合、近似缩写）按分数统一降序，同分时普通前缀优先，其次严格匹配优先于近似匹配。近似匹配（`fuzzyParts > 0`）**不计个人词频加成**（避免宽松匹配压过精确缩写，如 `nhm` 仍优先「你好吗」而非模糊命中的「你好」）；每个模糊段罚 150 分，使精确前缀/严格缩写（如 `bbql` → 芭比Q了）保持领先，模糊候选只作补充：
 
 ```text
-score = baseWeight + hotWeight
+score = max(baseWeight, hotWeight)
       + (approximate ? 0 : 1000 * log2(1 + personalCount))
       + exact        ? +120
-      : abbreviation ? -(40 + 30 * fuzzyParts)
+      : abbreviation ? -(40 + 150 * fuzzyParts)
       :                -12 * (len(canonicalPinyin) - len(input))
 ```
 
-- 例：
-  - `nihao`：精确层 `你好(1120)`、`拟好(240)`、`泥号(200)`，之后是前缀 `你好吗(964)`；上屏过「拟好」一次后它得到 +1000，下一轮精确层中超过「你好」。
-  - `nh`：`你好(1000-40=960)`、`拟好(120-40=80)`、`泥号(80-40=40)`（缩写层无精确项，直接按分数）。
+- 例（全新词库/无个人词频时）：
+  - `nihao`：精确层 `你好(1120)`、`拟好(240)`、`泥号(200)`，之后是前缀 `你好吗`；上屏过「拟好」一次后它得到 +1000，下一轮精确层中超过「你好」。
+  - `nh`：`你好(1000-40=960)`、`南海`、`南湖`、`女孩` 等 100+ 个 n+h 首字母词；`你好` 第一。
   - `wsm`：`为什么(1000-40=960)`；`weism`、`weishenme` 同样命中「为什么」。
   - `zg`：`中国(1100-40=1060)` 排在 `这个(1000-40=960)` 前面。
-  - `sh`：`是(1000-12=988)`、`上海(1000-40=960，缩写)`、`数据/输入(1000-36=964)`、`时候/世界/时间(952)` 等统一排序。
-  - `juru`：精确层首项 `沮洳(860+120=980，全拼 ju+ru)`；随后是容错候选 `进入(696-70=626)`、`近日`、`加入(619-70=549)`、`竟然`、`金融`、`居然`、`假如(570-70=500)`、`卷入(515-40=475，严格)`、`介入(543-70=473)`、`巨人` 等。
-- TIP 一次最多取 50 个候选（`kMaxQueryCandidates`），每页展示 5 个（`kPageSize`）；`LexiconStore::Query` 默认上限 9，便于单测。
-- 测试覆盖：精确、前缀、缩写、混合、歧义切分（`xian`/`fangan`）、近似容错（`juru`/`nhm`）、热词非拼音键、缩写下的个人词频提升与近似匹配不享受个人加成、原始拼音噪音过滤。
+  - `sh`：`是(1000-12=988)`、`上海(1000-40=960，缩写)`… 统一排序（热词不叠加权重）。
+  - `juru`：精确层 `沮洳(860+120=980)`（全拼 ju+ru）、`沮洳(480+120=600)`；严格缩写 `卷入(656-40=616)`；近似容错 `进入(806-40-150=616，与卷入同分但严格优先)`、`加入(756-190=566)`、`居然(740-190=550)`、`军人(734-190=544)`、`假如(708-190=518)`、`尖锐(696-190=506)`、`介入(683-190=493)`… 无论全拼、缩写还是混合都能命中，不再只剩一个候选。
+  - `sm`：`什么(1000-40=960)`、`甚么`、`说明`、`生命`、`上面`、`市民`、`声明`、`沙漠`、`神秘`…（TIP 每次最多取 50 个，即 10 页）。
+  - `n`：`你(1000-12=988)` 排第一；热词「内卷」权重不叠加（`max(480,820)-72=748`）。
+- TIP 一次最多取 50 个候选（`kMaxQueryCandidates`），每页展示 5 个（`kPageSize`）；`LexiconStore::Query` 默认上限 9，便于单测。大词库通过首字母桶索引只扫描匹配首字母的词条，冷加载约 0.1 秒（每进程一次）。
+- 测试覆盖：精确、前缀、缩写、混合、歧义切分（`xian`/`fangan`）、近似容错（`juru`/`nhm`）、全量词库覆盖、热词非拼音键、缩写下的个人词频提升与近似匹配不享受个人加成、原始拼音噪音过滤。
 
 ### 8.3 个人词库
 
@@ -391,7 +396,7 @@ $svc = "$env:LOCALAPPDATA\YIM\bin\yim_service.exe"
 
 | 验证项 | 命令 | 结果 |
 |---|---|---|
-| 核心单测（JSON/UTF、热词校验、排序、个人词库、热词热加载、噪音过滤、音节切分、全拼/缩写/混合匹配、近似容错、歧义切分、热词非拼音键、`kandao`/`sm`/`juru` 等词库覆盖） | `build\Release\yim_core_tests.exe` | **262 项检查，0 失败** |
+| 核心单测（JSON/UTF、热词校验、排序、个人词库、热词热加载、噪音过滤、音节切分、全拼/缩写/混合匹配、近似容错、歧义切分、热词非拼音键、全量词库 `kandao`/`sm`/`juru`/`沮洳` 覆盖） | `build\Release\yim_core_tests.exe` | **268 项检查，0 失败** |
 | 非 GUI 集成验证（单测 + 服务 v1→v2、同版本 no-op、旧版本不降级、非法/缺失源回滚、IPC ping、DLL 无网络导入） | `powershell -File scripts\verify.ps1` | **19 项检查，0 失败** |
 | 记事本端到端冒烟（内联拼音、光标后追加、空格/数字上屏、Shift 中英切换、Esc/退格、Enter 原始字母、个人词频提升、5 候选横向分页、PageUp/PageDown、上下键跨页、中文标点、Ctrl+. 切换、缩写/混合、未知输入原始候选栏、`sm` 多候选、`kandao` + PrtSc 提交当前候选） | `powershell -File tests\gui_smoke.ps1` | **33 项检查，0 失败** |
 | Chromium/Electron 宿主抽查 | Edge app 模式打开本地 `contenteditable` 测试页，`SendInput` 输入 `nihao` → 空格上屏 → `ni` + PageDown + 数字 | 组合期间页面收到 `compositionupdate` / `insertCompositionText: nihao`，文本在光标处内联显示，空格上屏「你好」，横向候选栏定位正确 |
@@ -403,7 +408,7 @@ $svc = "$env:LOCALAPPDATA\YIM\bin\yim_service.exe"
 
 - GUI 冒烟脚本会用 `SendInput` 接管前台窗口/键盘约 20 秒并打开记事本；已在独立的临时 `YIM_DATA_DIR` 中运行，不会污染真实的 `personal.json`。运行前请勿在桌面上打字或切换焦点。
 - **已在运行的宿主进程不会热更新 TSF DLL**：Windows 把 `YimIme_*.dll` 加载进每个应用进程后，旧进程会一直持有旧版本。安装新构建后，新开的进程（如新打开的记事本/记事本新窗口）立即使用最新 DLL；已经在运行的 Orca、飞书、浏览器、终端等需要重启对应应用（或注销/重新登录）才会加载新 DLL。`yim_tipctl info` / 任务管理器可确认当前进程加载的 DLL 路径。
-- 本机当前已安装并注册 2026-12-23 的最新构建（含全拼/缩写/混合匹配、1.9 万条基础词库、PrtSc 外部终止提交保护；哈希文件名由脚本按内容生成），后台服务运行中，当前会话 Profile 已激活；`personal.json` 中的真实使用数据保留在 `%LOCALAPPDATA%\YIM\data`（旧的原始拼音噪音会在下次保存时被自动清除）。
+- 本机当前已安装并注册 2026-12-23 的最新构建（含全拼/缩写/混合匹配、**34.7 万条全量词库**、PrtSc 外部终止提交保护；哈希文件名由脚本按内容生成），后台服务运行中，当前会话 Profile 已激活；`personal.json` 中的真实使用数据保留在 `%LOCALAPPDATA%\YIM\data`（旧的原始拼音噪音会在下次保存时被自动清除）。
 - 注意：**任何已启动的宿主进程（Orca、浏览器、终端等）仍持有其启动时加载的旧版 DLL**，必须重启应用（或注销重新登录）才能加载最新构建；新启动的进程（例如新开的记事本）立即生效。
 
 ---
@@ -420,7 +425,7 @@ $svc = "$env:LOCALAPPDATA\YIM\bin\yim_service.exe"
 
 ### 输入法能力
 
-- **拼音引擎是词典级匹配**：现已支持全拼、首字母缩写、全拼+缩写混合以及渐进前缀，词典约 1.9 万条（人工 478 + 自动生成 18,475），但仍没有语言模型/上下文消歧（如 `sm` 靠词频排序、长句不能自动选词）、没有声调、模糊音（z/zh、n/l 等）、ü/v 输入处理；生僻词、新词、长句覆盖仍有限。自动词库按 jieba 词频取前 1.8 万条，低频常用词（如原先的「沮洳」）可能缺失，已改为人工补录维护。
+- **拼音引擎是词典级匹配**：现已支持全拼、首字母缩写、全拼+缩写混合以及渐进前缀，词典约 **34.7 万条**（人工 478 + jieba 全量中文词表生成 346,706，覆盖 1–6 字词条），但没有语言模型/上下文消歧（如 `sm` 靠词频排序、长句不能自动选词）、没有声调、模糊音（z/zh、n/l 等）、ü/v 输入处理；词表之外的网络新词/专有名词仍会缺失，需要人工补录或扩充词源。
 - **缩写规则由音节表驱动**：按 411 个无调音节对词典 `pinyin` 键做分割匹配；非纯拼音热词键退化为逐字母匹配。未收录词的缩写不会命中；没有「首字母 + 部分全拼」之外的特殊简拼语法（如双拼、九宫格）。
 - **近似容错范围有限**：仅当输入段长度 ≤2 且首字母相同、第二字母不同才作为 fuzzy part（`juru` → `ju`≈`jia`/`jin` 等），单音节词条不做模糊；这能召回 `juru` → 进入/加入/假如/卷入/介入 等多候选，但也可能带来少量拼写相近的噪音候选（例如 `zzzzz` 可近似命中「自治州」；无任何候选时仍回退原始字母，如 `vvvvv` → `vvvvv`）。近似候选不享受个人词频加成。
 - **自动生成词库的拼音质量**：由 jieba 词频 + pypinyin/pinyin-pro 词组读音生成，常见多音字词组已用词组词典覆盖，但仍有少量多音字/异读词可能取错读音；正式发布前需要人工抽检与扩充专用词库。相关数据均为 MIT 许可，详见 `data/THIRD_PARTY_NOTICES.md`，仍建议法务确认分发合规。
@@ -436,7 +441,7 @@ $svc = "$env:LOCALAPPDATA\YIM\bin\yim_service.exe"
 
 - **个人词库多进程写冲突**：每个宿主进程各自持有 `LexiconStore`，并发上屏可能 last-writer-wins 覆盖 `personal.json`。建议下一阶段把上屏事件/个人词库写入收口到 `yim_service.exe`（IPC + SQLite 单写者，或服务内合并后原子落盘），TIP 通过 IPC 异步上报或在查询时按需读取。
 - **个人排序只按词频**，没有上下文/二元语言模型、时间衰减、用户调序、置顶/删除、导入导出。
-- **词库生成脚本未入库**：本次扩充用的 `build_lexicon.js` 与下载的原始数据放在工作区 `local/`（被 `.gitignore` 忽略），生成结果 `data/base_dict.json` 与许可证说明已入库；如需长期维护词库，应把生成脚本与数据源版本化或建立自有词库维护流程。
+- **词库生成脚本未入库**：本次扩充用的 `build_full_tsv.js`、`build_lexicon.js` 与下载的原始数据放在工作区 `local/`（被 `.gitignore` 忽略），生成结果 `data/base_dict.tsv`（全量 34.6 万条）、`data/base_dict.json`（478 条人工核心词）与许可证说明已入库；如需长期维护词库，应把生成脚本与数据源版本化或建立自有词库维护流程。首次加载全量 TSV 约 0.1 秒、常驻内存增加（仅在实际输入中文的宿主进程中惰性加载），8 MB 数据文件随安装包分发。
 - **热词源默认离线**：默认只读取本机 `hotwords.seed.json`；远程 URL、鉴权、签名校验、增量协议、灰度/回滚策略、合规审核均未实现；服务提供的是 HTTP(S) GET + 整包 JSON 替换。
 - **服务不是 Windows SCM 服务**：是当前用户的普通后台进程（可用 `install-autostart` 写 HKCU Run 登录自启），没有崩溃守护/自动重启/单实例互斥（管道用单实例顺序服务；多开会启动失败并回退为无服务可用）。当前以管理员运行 `register.ps1` 启动时，服务进程会继承管理员令牌；正式分发时应改为非提权自启。
 - **安装需要管理员权限**（HKLM/HKCR 注册）；是否能改为完全 per-user（HKCU）注册、免 UAC，需要验证与决策。

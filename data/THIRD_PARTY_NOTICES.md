@@ -1,10 +1,11 @@
 # Third-party data notices
 
-YIM's runtime code is original. `data/base_dict.json` combines a small hand-curated
-word list with common words generated from the following open-source data sets.
-Only data files were read, transformed (tone marks stripped, words filtered/ranked,
-output converted to YIM's JSON schema) and redistributed; no third-party source code
-is compiled into or executed by YIM.
+YIM's runtime code is original. `data/base_dict.json` (478 hand-curated words) and
+`data/base_dict.tsv` (346,706 generated entries covering all Chinese 1–6 character
+words in the jieba dictionary) use the following open-source data sets. Only data
+files were read, transformed (tone marks stripped, pinyin syllables validated,
+weights derived from word frequency, output converted to YIM's TSV schema) and
+redistributed; no third-party source code is compiled into or executed by YIM.
 
 If YIM is distributed outside the team, review these notices and the derived
 `base_dict.json` with whoever owns legal/licensing sign-off.
@@ -16,8 +17,9 @@ If YIM is distributed outside the team, review these notices and the derived
 - Source: `jieba` dictionary (`dict.txt`) from <https://github.com/fxsjy/jieba>
   (MIT, Copyright (c) 2013 Sun Junyi), obtained via `@node-rs/jieba` 2.0.4
   (<https://github.com/napi-rs/node-rs>, MIT, Copyright (c) 2020-present LongYinan).
-- Used for: selecting common Chinese words by frequency (top common words; weights
-  are derived from frequency rank for ranking, not original counts).
+- Used for: the complete Chinese word list (1–6 characters) and frequency data used
+  to generate `data/base_dict.tsv`; each word's weight is derived monotonically from
+  its jieba frequency (480–950 range), not copied from the original counts.
 - License (MIT):
 
 ```

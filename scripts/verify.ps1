@@ -66,6 +66,7 @@ function Read-Hotwords {
 
 try {
     Copy-Item (Join-Path $dataDir "base_dict.json") (Join-Path $temp "base_dict.json") -Force
+    if (Test-Path (Join-Path $dataDir "base_dict.tsv")) { Copy-Item (Join-Path $dataDir "base_dict.tsv") (Join-Path $temp "base_dict.tsv") -Force }
     Copy-Item (Join-Path $dataDir "hotwords.seed.json") (Join-Path $temp "hotwords.seed.json") -Force
     Copy-Item (Join-Path $dataDir "hotwords.seed.json") (Join-Path $temp "hotwords.json") -Force
 

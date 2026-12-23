@@ -10,6 +10,7 @@
 // background service, which replaces hotwords.json atomically.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -59,7 +60,9 @@ public:
     static constexpr double kPrefixPenaltyPerChar = 12.0;
     static constexpr double kAbbreviationPenalty = 40.0;
     // Extra penalty per inexact ("fuzzy") short syllable part, e.g. ju -> jia in "juru" -> 加入.
-    static constexpr double kFuzzyPartPenalty = 30.0;
+    // Kept large enough that precise prefixes / strict abbreviations (e.g. bbql -> 芭比Q了)
+    // stay ahead of loose approximations, while fuzzy candidates still fill in when needed.
+    static constexpr double kFuzzyPartPenalty = 150.0;
     static constexpr double kPersonalWeight = 1000.0;
     static constexpr size_t kDefaultMaxCandidates = 9;
     static constexpr int kMaxPersonalCount = 1000000;
@@ -71,6 +74,7 @@ public:
     const std::wstring& dataDir() const { return dataDir_; }
 
     std::wstring BasePath() const;
+    std::wstring BaseTsvPath() const;
     std::wstring HotPath() const;
     std::wstring PersonalPath() const;
 
@@ -122,6 +126,8 @@ private:
     };
 
     bool LoadBaseLocked(std::string* error);
+    void RebuildBaseBuckets();
+    void ReloadBaseIfChangedLocked();
     bool LoadHotLocked(std::string* error);
     bool LoadPersonalLocked(std::string* error);
     bool SavePersonalLocked(std::string* error);
@@ -131,10 +137,13 @@ private:
     mutable std::mutex mutex_;
     std::wstring dataDir_;
     std::unordered_map<std::wstring, std::vector<BaseEntry>> base_;
+    // First-letter index over base_ (pointers stay valid because base_ is immutable after load).
+    std::array<std::vector<const std::pair<const std::wstring, std::vector<BaseEntry>>*>, 26> baseBuckets_;
     std::unordered_map<std::wstring, std::vector<HotEntry>> hot_;
     std::unordered_map<std::wstring, PersonalEntry> personal_;
 
     FileStamp baseStamp_;
+    FileStamp baseTsvStamp_;
     FileStamp hotStamp_;
     int hotVersion_ = 0;
     std::string hotUpdatedAt_;
