@@ -679,6 +679,7 @@ namespace {
 // Minimum effective weight for words indexed for abbreviation matches inside sentences.
 constexpr double kSentenceAbbrevMinWeight = 700.0;
 constexpr double kSentenceAbbrevPenalty = 400.0;
+constexpr double kSentencePrefixPenalty = 100.0;
 constexpr size_t kMaxAbbrevSegmentLen = 8;
 
 void CollectKeyInitials(const std::wstring& key, size_t pos, std::wstring& current,
@@ -703,7 +704,7 @@ void LexiconStore::EnsureSentenceAbbrevIndexLocked() {
     sentenceAbbrevIndex_.clear();
     auto addWord = [&](const std::wstring& key, const std::wstring& word, double weight) {
         if (weight < kSentenceAbbrevMinWeight) return;
-        if (key.size() < 2 || !IsSegmentablePinyin(key)) return;
+        if (key.empty() || !IsSegmentablePinyin(key)) return;
         std::vector<std::wstring> signatures;
         std::wstring current;
         CollectKeyInitials(key, 0, current, signatures);
@@ -711,8 +712,9 @@ void LexiconStore::EnsureSentenceAbbrevIndexLocked() {
         std::sort(signatures.begin(), signatures.end());
         signatures.erase(std::unique(signatures.begin(), signatures.end()), signatures.end());
         for (const std::wstring& sig : signatures) {
-            // Single-syllable words are handled by the exact/prefix paths.
-            if (sig.size() < 2) continue;
+            // Single-syllable words are stored under their one-letter initial (used for
+            // shortened prefix input such as sh -> 是 shi); multi-syllable words under
+            // their full initials signature (e.g. shm -> sm for 什么 shenme).
             sentenceAbbrevIndex_[sig].push_back(SentenceWordRef{key, word, weight});
         }
     };
@@ -771,6 +773,15 @@ std::vector<Candidate> LexiconStore::CollectSentenceWordsLocked(const std::wstri
 
     if (segment.size() >= 2 && segment.size() <= kMaxAbbrevSegmentLen) {
         EnsureSentenceAbbrevIndexLocked();
+        // Shortened single-syllable words: sh -> 是 (shi), ni... prefix of a common syllable.
+        const auto singleIt = sentenceAbbrevIndex_.find(std::wstring(1, segment[0]));
+        if (singleIt != sentenceAbbrevIndex_.end()) {
+            for (const SentenceWordRef& ref : singleIt->second) {
+                if (ref.key.size() >= segment.size() && ref.key.compare(0, segment.size(), segment) == 0) {
+                    addWord(ref.word, ref.weight - kSentencePrefixPenalty, true, false);
+                }
+            }
+        }
         const size_t tailBits = segment.size() - 1;
         const uint64_t combos = uint64_t{1} << tailBits;
         for (uint64_t mask = 1; mask < combos; ++mask) {

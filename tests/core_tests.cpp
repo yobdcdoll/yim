@@ -501,6 +501,15 @@ void TestAbbreviations(const std::wstring& tempRoot) {
     CHECK(!sMix2.empty());
     CHECK_EQ_W(sMix2[0].word, L"我们走了");
     CHECK(sMix2[0].sentence);
+    // Shortened single-syllable word (sh -> 是 shi) plus colloquial reading shei -> 谁.
+    auto sMix3 = store.Query(L"nishshei");
+    CHECK(!sMix3.empty());
+    CHECK_EQ_W(sMix3[0].word, L"你是谁");
+    CHECK(sMix3[0].sentence);
+    auto shei = store.Query(L"shei");
+    CHECK(!shei.empty());
+    CHECK_EQ_W(shei[0].word, L"谁");
+    CHECK(shei[0].exact);
     // Single-word queries are unaffected by sentence conversion.
     auto single = store.Query(L"nihao");
     CHECK(!single.empty());
