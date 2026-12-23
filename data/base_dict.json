@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "YIM Base Dictionary",
-  "version": 9,
+  "version": 10,
   "source": "hand-curated core words (generated common words live in base_dict.tsv)",
   "entries": [
     {"pinyin":"ni","word":"你","weight":1000},

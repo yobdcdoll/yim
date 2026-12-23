@@ -655,8 +655,10 @@ std::vector<Candidate> LexiconStore::Query(const std::wstring& rawInput, size_t 
     std::sort(results.begin(), results.end(), compareCandidates);
     // Whole-pinyin sentence/phrase conversion: segment the input into dictionary words
     // (e.g. woxiangqubeijing -> 我想去北京, nihaoshijie -> 你好世界). Only kicks in when the
-    // best segmentation has at least two words; normal single-word queries are unchanged.
-    if (input.size() >= 4) {
+    // best segmentation has at least two words and the input is long enough to be a phrase
+    // (>= 5 letters; 4-letter inputs like juru are single words and would otherwise be split
+    // into two single-character words).
+    if (input.size() >= 5) {
         std::vector<Candidate> sentences = BuildSentenceCandidatesLocked(input, 3);
         if (!sentences.empty()) {
             std::vector<Candidate> combined;
