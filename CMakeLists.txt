@@ -32,6 +32,7 @@ target_compile_definitions(yim_common PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEA
 # ---------------------------------------------------------------------------
 add_library(yim_core STATIC
   src/core/lexicon.cpp
+  src/core/pinyin.cpp
 )
 target_link_libraries(yim_core PUBLIC yim_common)
 

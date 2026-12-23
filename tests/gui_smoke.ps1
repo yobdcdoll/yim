@@ -372,6 +372,71 @@ try {
   [NativeInput]::Tap(0xBC)
   Start-Sleep -Milliseconds 350
   Check "punct-english-toggle" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮你好世你zhongguo视界我们，。；：！（）" + $quotes + "《》？,.;，")
+
+  # 16. Abbreviations (initials), mixed full-pinyin + initials, hotword shorthands
+  [NativeInput]::TypeAscii("wsm")
+  Start-Sleep -Milliseconds 450
+  Save-Shot (Join-Path $ArtifactDir "shot_abbrev_wsm.png")
+  [NativeInput]::Tap(0x20)
+  Start-Sleep -Milliseconds 450
+  Check "abbrev-wsm" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮你好世你zhongguo视界我们，。；：！（）" + $quotes + "《》？,.;，为什么")
+
+  [NativeInput]::TypeAscii("nh")
+  Start-Sleep -Milliseconds 450
+  Save-Shot (Join-Path $ArtifactDir "shot_abbrev_nh.png")
+  [NativeInput]::Tap(0x20)
+  Start-Sleep -Milliseconds 450
+  [NativeInput]::TypeAscii("nhao")
+  Start-Sleep -Milliseconds 400
+  [NativeInput]::Tap(0x20)
+  Start-Sleep -Milliseconds 450
+  Check "abbrev-nh-nhao" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮你好世你zhongguo视界我们，。；：！（）" + $quotes + "《》？,.;，为什么你好你好")
+
+  [NativeInput]::TypeAscii("weism")
+  Start-Sleep -Milliseconds 450
+  [NativeInput]::Tap(0x20)
+  Start-Sleep -Milliseconds 450
+  Check "mixed-weism" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮你好世你zhongguo视界我们，。；：！（）" + $quotes + "《》？,.;，为什么你好你好为什么")
+
+  [NativeInput]::TypeAscii("nhm")
+  Start-Sleep -Milliseconds 350
+  [NativeInput]::Tap(0x20)
+  Start-Sleep -Milliseconds 450
+  [NativeInput]::TypeAscii("zhg")
+  Start-Sleep -Milliseconds 350
+  [NativeInput]::Tap(0x20)
+  Start-Sleep -Milliseconds 450
+  [NativeInput]::TypeAscii("zg")
+  Start-Sleep -Milliseconds 350
+  [NativeInput]::Tap(0x20)
+  Start-Sleep -Milliseconds 450
+  Check "abbrev-nhm-zhg-zg" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮你好世你zhongguo视界我们，。；：！（）" + $quotes + "《》？,.;，为什么你好你好为什么你好吗中国中国")
+
+  [NativeInput]::TypeAscii("bzd")
+  Start-Sleep -Milliseconds 350
+  [NativeInput]::Tap(0x20)
+  Start-Sleep -Milliseconds 450
+  [NativeInput]::TypeAscii("zd")
+  Start-Sleep -Milliseconds 350
+  [NativeInput]::Tap(0x20)
+  Start-Sleep -Milliseconds 450
+  [NativeInput]::TypeAscii("zdjd")
+  Start-Sleep -Milliseconds 400
+  [NativeInput]::Tap(0x20)
+  Start-Sleep -Milliseconds 450
+  [NativeInput]::TypeAscii("bbql")
+  Start-Sleep -Milliseconds 400
+  [NativeInput]::Tap(0x20)
+  Start-Sleep -Milliseconds 450
+  Check "abbrev-bzd-zd-hotwords" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮你好世你zhongguo视界我们，。；：！（）" + $quotes + "《》？,.;，为什么你好你好为什么你好吗中国中国不知道知道尊嘟假嘟芭比Q了")
+
+  # 17. Unknown input still shows a candidate bar with the raw letters as the only item
+  [NativeInput]::TypeAscii("zzzzz")
+  Start-Sleep -Milliseconds 500
+  Save-Shot (Join-Path $ArtifactDir "shot_raw_fallback.png")
+  [NativeInput]::Tap(0x20)
+  Start-Sleep -Milliseconds 450
+  Check "raw-fallback-space" (Get-Text $doc) ("你好世界拟好abczhonggo提个建议品饮品饮你好世你zhongguo视界我们，。；：！（）" + $quotes + "《》？,.;，为什么你好你好为什么你好吗中国中国不知道知道尊嘟假嘟芭比Q了zzzzz")
   Save-Shot (Join-Path $ArtifactDir "shot_final.png")
 
   Close-NotepadGracefully $p $hwnd

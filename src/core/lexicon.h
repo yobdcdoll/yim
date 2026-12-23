@@ -29,7 +29,9 @@ struct Candidate {
     double hotWeight = 0.0;
     double personalBoost = 0.0;
     int personalCount = 0;
-    bool exact = false;
+    bool exact = false;        // full pinyin key equals the typed input
+    bool abbreviated = false;  // matched via initials / mixed full-pinyin + initials
+    bool rawFallback = false;  // synthesized by the TIP when no dictionary match exists
 };
 
 struct LexiconStats {
@@ -54,6 +56,7 @@ public:
     // Ranking constants (documented in README).
     static constexpr double kExactBonus = 120.0;
     static constexpr double kPrefixPenaltyPerChar = 12.0;
+    static constexpr double kAbbreviationPenalty = 40.0;
     static constexpr double kPersonalWeight = 1000.0;
     static constexpr size_t kDefaultMaxCandidates = 9;
     static constexpr int kMaxPersonalCount = 1000000;
@@ -80,7 +83,8 @@ public:
     bool LoadPersonal(std::string* error = nullptr);
     bool SavePersonal(std::string* error = nullptr);
 
-    // Exact and prefix lookup over all three sources, merged and ranked.
+    // Exact, plain-prefix, initials (缩写) and mixed full-pinyin/initials lookup over
+    // all three sources, merged and ranked.
     std::vector<Candidate> Query(const std::wstring& rawInput,
                                  size_t maxCandidates = kDefaultMaxCandidates);
 

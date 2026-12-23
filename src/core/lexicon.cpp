@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "common/utf.h"
+#include "core/pinyin.h"
 
 namespace yim {
 
@@ -399,27 +400,67 @@ std::vector<Candidate> LexiconStore::Query(const std::wstring& rawInput, size_t 
     std::wstring input = NormalizePinyin(rawInput);
     if (input.empty() || maxCandidates == 0) return results;
 
+    // Match classification is shared by every entry with the same canonical pinyin key.
+    enum class MatchKind { None, Exact, Prefix, Abbreviation };
+    struct KeyMatch {
+        MatchKind kind = MatchKind::None;
+        double adjust = 0.0;
+    };
+    std::unordered_map<std::wstring, KeyMatch> keyMatches;
+    keyMatches.reserve(base_.size() + hot_.size() + 16);
+    auto classify = [&](const std::wstring& key) -> KeyMatch {
+        auto it = keyMatches.find(key);
+        if (it != keyMatches.end()) return it->second;
+        KeyMatch match;
+        if (key == input) {
+            match.kind = MatchKind::Exact;
+            match.adjust = kExactBonus;
+        } else {
+            const bool plainPrefix = key.size() > input.size() && key.compare(0, input.size(), input) == 0;
+            const double prefixAdjust =
+                plainPrefix ? -kPrefixPenaltyPerChar * static_cast<double>(key.size() - input.size()) : 0.0;
+            const bool abbreviation = input.size() >= 2 && MatchPinyinAbbreviation(key, input);
+            const double abbreviationAdjust = abbreviation ? -kAbbreviationPenalty : 0.0;
+            if (plainPrefix && (!abbreviation || prefixAdjust >= abbreviationAdjust)) {
+                // Plain full-pinyin prefix (typing ahead, possibly mid-syllable).
+                match.kind = MatchKind::Prefix;
+                match.adjust = prefixAdjust;
+            } else if (abbreviation) {
+                // Initials, or a mix of full pinyin and initials (wsm / nhao / zhg / weism).
+                // An input like "sh" can be both a prefix (shi...) and initials (shanghai);
+                // the better-scoring interpretation wins.
+                match.kind = MatchKind::Abbreviation;
+                match.adjust = abbreviationAdjust;
+            }
+        }
+        keyMatches.emplace(key, match);
+        return match;
+    };
+
     struct Accum {
         std::wstring word;
         std::wstring pinyin;
         double base = 0.0;
         double hot = 0.0;
+        double adjust = 0.0;
+        bool exact = false;
+        bool abbreviated = false;
         int personalCount = 0;
         int64_t lastUsed = 0;
     };
     std::unordered_map<std::wstring, Accum> merged;
     merged.reserve(64);
 
-    auto matches = [&](const std::wstring& key) {
-        return key.size() >= input.size() && key.compare(0, input.size(), input) == 0;
-    };
-    auto add = [&](const std::wstring& key, const std::wstring& word, double baseWeight, double hotWeight,
-                   int personalCount, int64_t lastUsed) {
+    auto add = [&](const std::wstring& key, const KeyMatch& match, const std::wstring& word, double baseWeight,
+                   double hotWeight, int personalCount, int64_t lastUsed) {
         std::wstring id = MakePersonalKey(key, word);
         auto& acc = merged[id];
         if (acc.word.empty()) {
             acc.word = word;
             acc.pinyin = key;
+            acc.adjust = match.adjust;
+            acc.exact = (match.kind == MatchKind::Exact);
+            acc.abbreviated = (match.kind == MatchKind::Abbreviation);
         }
         acc.base += baseWeight;
         acc.hot += hotWeight;
@@ -431,19 +472,22 @@ std::vector<Candidate> LexiconStore::Query(const std::wstring& rawInput, size_t 
     };
 
     for (const auto& kv : base_) {
-        if (!matches(kv.first)) continue;
-        for (const BaseEntry& e : kv.second) add(kv.first, e.word, e.weight, 0.0, 0, 0);
+        const KeyMatch match = classify(kv.first);
+        if (match.kind == MatchKind::None) continue;
+        for (const BaseEntry& e : kv.second) add(kv.first, match, e.word, e.weight, 0.0, 0, 0);
     }
     for (const auto& kv : hot_) {
-        if (!matches(kv.first)) continue;
-        for (const HotEntry& e : kv.second) add(kv.first, e.word, 0.0, e.weight, 0, 0);
+        const KeyMatch match = classify(kv.first);
+        if (match.kind == MatchKind::None) continue;
+        for (const HotEntry& e : kv.second) add(kv.first, match, e.word, 0.0, e.weight, 0, 0);
     }
     for (const auto& kv : personal_) {
         size_t sep = kv.first.find(kKeySeparator);
         if (sep == std::wstring::npos) continue;
         std::wstring key = kv.first.substr(0, sep);
-        if (!matches(key)) continue;
-        add(key, kv.first.substr(sep + 1), 0.0, 0.0, kv.second.count, kv.second.lastUsed);
+        const KeyMatch match = classify(key);
+        if (match.kind == MatchKind::None) continue;
+        add(key, match, kv.first.substr(sep + 1), 0.0, 0.0, kv.second.count, kv.second.lastUsed);
     }
 
     results.reserve(merged.size());
@@ -455,21 +499,21 @@ std::vector<Candidate> LexiconStore::Query(const std::wstring& rawInput, size_t 
         c.baseWeight = acc.base;
         c.hotWeight = acc.hot;
         c.personalCount = acc.personalCount;
-        c.exact = (acc.pinyin.size() == input.size());
+        c.exact = acc.exact;
+        c.abbreviated = acc.abbreviated;
         if (c.personalCount > 0) {
             c.personalBoost = kPersonalWeight * std::log2(1.0 + static_cast<double>(c.personalCount));
         }
-        const double matchAdjust = c.exact ? kExactBonus
-                                           : -kPrefixPenaltyPerChar * static_cast<double>(acc.pinyin.size() - input.size());
-        c.score = c.baseWeight + c.hotWeight + c.personalBoost + matchAdjust;
+        c.score = c.baseWeight + c.hotWeight + c.personalBoost + acc.adjust;
         results.push_back(std::move(c));
     }
 
     std::sort(results.begin(), results.end(), [](const Candidate& a, const Candidate& b) {
-        // Full-pinyin matches always rank ahead of prefix predictions; within each tier,
-        // higher weighted score wins.
+        // Full-pinyin exact matches always come first; everything else (plain prefixes and
+        // abbreviation/mixed matches) competes by score, with prefixes winning ties.
         if (a.exact != b.exact) return a.exact;
         if (a.score != b.score) return a.score > b.score;
+        if (a.abbreviated != b.abbreviated) return !a.abbreviated;
         if (a.pinyin.size() != b.pinyin.size()) return a.pinyin.size() < b.pinyin.size();
         if (a.baseWeight != b.baseWeight) return a.baseWeight > b.baseWeight;
         return a.word < b.word;

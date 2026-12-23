@@ -309,6 +309,16 @@ std::vector<Candidate> TextService::QueryFallback(const std::wstring& input) con
 void TextService::RefreshCandidates() {
     EnsureLexicon();
     candidates_ = lexiconInitialized_ ? lexicon_.Query(input_, kMaxQueryCandidates) : QueryFallback(input_);
+    if (candidates_.empty() && !input_.empty()) {
+        // Keep a candidate bar visible for every non-empty composition. With no dictionary
+        // match the sole entry is the raw letters (Space/Enter commits them; never recorded
+        // in the personal dictionary).
+        Candidate raw;
+        raw.word = input_;
+        raw.pinyin = input_;
+        raw.rawFallback = true;
+        candidates_.push_back(std::move(raw));
+    }
     selected_ = 0;
 }
 
@@ -510,7 +520,8 @@ void TextService::CancelComposition() {
 void TextService::CommitCandidate(int index) {
     if (input_.empty()) return;
     const size_t candidateCount = candidates_.size();
-    const bool pickedCandidate = index >= 0 && index < static_cast<int>(candidates_.size());
+    const bool pickedCandidate = index >= 0 && index < static_cast<int>(candidates_.size()) &&
+                                 !candidates_[index].rawFallback;
     std::wstring word;
     std::wstring canonicalPinyin;
     if (pickedCandidate) {

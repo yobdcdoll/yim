@@ -7,6 +7,7 @@
 #include "common/paths.h"
 #include "common/utf.h"
 #include "core/lexicon.h"
+#include "core/pinyin.h"
 
 using namespace yim;
 
@@ -113,7 +114,7 @@ void TestValidation() {
     std::string error;
     CHECK(LexiconStore::ValidateHotwordsText(bytes, &info, &error));
     CHECK(info.version == 1);
-    CHECK(info.entryCount == 19);
+    CHECK(info.entryCount == 16);
 
     CHECK(LexiconStore::ValidateHotwordsText(
         "{\"schema\":1,\"version\":2,\"entries\":[{\"pinyin\":\"nihao\",\"word\":\"你好\",\"weight\":5}]}", &info, &error));
@@ -145,7 +146,7 @@ void TestBaseAndRanking(const std::wstring& tempRoot) {
     CHECK(error.empty());
     LexiconStats stats = store.Stats();
     CHECK(stats.baseEntries > 200);
-    CHECK(stats.hotEntries == 19);
+    CHECK(stats.hotEntries == 16);
     CHECK(stats.hotVersion == 1);
 
     auto nihao = store.Query(L"nihao");
@@ -184,9 +185,13 @@ void TestBaseAndRanking(const std::wstring& tempRoot) {
     CHECK_EQ_W(n[0].word, L"你");
 
     auto zundu = store.Query(L"zundu");
-    CHECK(zundu.size() >= 2);
-    CHECK_EQ_W(zundu[0].word, L"尊嘟假嘟");  // higher hotword weight
-    CHECK(zundu[0].hotWeight == 950.0);
+    CHECK(!zundu.empty());
+    CHECK_EQ_W(zundu[0].word, L"尊嘟");
+    CHECK(zundu[0].hotWeight == 900.0);
+    auto zundujiadu = store.Query(L"zundujiadu");
+    CHECK(!zundujiadu.empty());
+    CHECK_EQ_W(zundujiadu[0].word, L"尊嘟假嘟");
+    CHECK(zundujiadu[0].hotWeight == 950.0);
 
     auto yyds = store.Query(L"YYDS");  // case-insensitive
     CHECK(!yyds.empty());
@@ -317,6 +322,157 @@ void TestHotReload(const std::wstring& tempRoot) {
     CHECK(store.Stats().hotEntries == 0);
 }
 
+bool ContainsWord(const std::vector<Candidate>& candidates, const std::wstring& word) {
+    for (const Candidate& c : candidates) {
+        if (c.word == word) return true;
+    }
+    return false;
+}
+
+void TestPinyinMatching() {
+    // Syllable segmentation and abbreviation/mixed matching primitives.
+    CHECK(IsPinyinSyllable(L"zhong"));
+    CHECK(IsPinyinSyllable(L"guo"));
+    CHECK(!IsPinyinSyllable(L"q"));
+    CHECK(IsSegmentablePinyin(L"zhongguo"));
+    CHECK(IsSegmentablePinyin(L"tigejianyi"));
+    CHECK(!IsSegmentablePinyin(L"yyds"));  // non-pinyin hotword key falls back to single letters
+    CHECK(MatchPinyinAbbreviation(L"zhongguo", L"zg"));
+    CHECK(MatchPinyinAbbreviation(L"zhongguo", L"zhg"));
+    CHECK(MatchPinyinAbbreviation(L"zhongguo", L"zhongg"));
+    CHECK(MatchPinyinAbbreviation(L"zhongguo", L"zhguo"));
+    CHECK(MatchPinyinAbbreviation(L"nihao", L"nh"));
+    CHECK(MatchPinyinAbbreviation(L"nihao", L"nih"));
+    CHECK(MatchPinyinAbbreviation(L"nihao", L"nhao"));
+    CHECK(MatchPinyinAbbreviation(L"weishenme", L"wsm"));
+    CHECK(MatchPinyinAbbreviation(L"weishenme", L"weism"));
+    CHECK(MatchPinyinAbbreviation(L"fangan", L"fg"));   // [fan, gan]
+    CHECK(MatchPinyinAbbreviation(L"fangan", L"fga"));  // [fan, ga]
+    CHECK(MatchPinyinAbbreviation(L"xian", L"xa"));     // [xi, an]
+    CHECK(MatchPinyinAbbreviation(L"yyds", L"yyds"));   // single-letter fallback
+    CHECK(!MatchPinyinAbbreviation(L"zhongguo", L"xx"));
+    CHECK(!MatchPinyinAbbreviation(L"nihao", L"nhx"));
+    CHECK(!MatchPinyinAbbreviation(L"nihao", L"zz"));
+}
+
+void TestAbbreviations(const std::wstring& tempRoot) {
+    std::wstring dir = MakeTestDir(tempRoot, L"abbreviations");
+    CopyRaw(SourceFile(L"base_dict.json"), JoinPath(dir, L"base_dict.json"));
+    CopyRaw(SourceFile(L"hotwords.seed.json"), JoinPath(dir, L"hotwords.json"));
+
+    LexiconStore store(dir);
+    std::string error;
+    CHECK(store.Initialize(&error));
+
+    // Pure initials.
+    auto wsm = store.Query(L"wsm");
+    CHECK(!wsm.empty());
+    CHECK_EQ_W(wsm[0].word, L"为什么");
+    CHECK(wsm[0].abbreviated && !wsm[0].exact);
+
+    auto nh = store.Query(L"nh");
+    CHECK(!nh.empty());
+    CHECK_EQ_W(nh[0].word, L"你好");
+    CHECK(nh[0].abbreviated);
+    CHECK(ContainsWord(nh, L"拟好"));
+    CHECK(ContainsWord(nh, L"泥号"));
+
+    auto zg = store.Query(L"zg");
+    CHECK(!zg.empty());
+    CHECK_EQ_W(zg[0].word, L"中国");
+    CHECK(zg[0].abbreviated);
+    CHECK(ContainsWord(zg, L"这个"));
+
+    auto bzd = store.Query(L"bzd");
+    CHECK(!bzd.empty());
+    CHECK_EQ_W(bzd[0].word, L"不知道");
+    CHECK(bzd[0].abbreviated);
+
+    auto zd = store.Query(L"zd");
+    CHECK(zd.size() >= 2);
+    CHECK_EQ_W(zd[0].word, L"知道");
+    CHECK(ContainsWord(zd, L"尊嘟"));  // hotword abbreviation
+
+    // Full pinyin remains available and exact-ranked.
+    auto full = store.Query(L"weishenme");
+    CHECK(!full.empty());
+    CHECK_EQ_W(full[0].word, L"为什么");
+    CHECK(full[0].exact && !full[0].abbreviated);
+
+    // Mixed full pinyin + initials.
+    auto weism = store.Query(L"weism");
+    CHECK(!weism.empty());
+    CHECK_EQ_W(weism[0].word, L"为什么");
+    CHECK(weism[0].abbreviated && !weism[0].exact);
+
+    auto nhao = store.Query(L"nhao");
+    CHECK(!nhao.empty());
+    CHECK_EQ_W(nhao[0].word, L"你好");
+    CHECK(nhao[0].abbreviated);
+
+    auto zhg = store.Query(L"zhg");
+    CHECK(!zhg.empty());
+    CHECK_EQ_W(zhg[0].word, L"中国");
+    CHECK(zhg[0].abbreviated);
+
+    auto zhguo = store.Query(L"zhguo");
+    CHECK(!zhguo.empty());
+    CHECK_EQ_W(zhguo[0].word, L"中国");
+    CHECK(zhguo[0].abbreviated);
+
+    auto nhm = store.Query(L"nhm");
+    CHECK(!nhm.empty());
+    CHECK_EQ_W(nhm[0].word, L"你好吗");
+    CHECK(nhm[0].abbreviated);
+
+    // Full-prefix classification is kept for inputs that are prefixes of the full pinyin.
+    auto nih = store.Query(L"nih");
+    CHECK(!nih.empty());
+    CHECK_EQ_W(nih[0].word, L"你好");
+    CHECK(!nih[0].abbreviated);
+
+    auto zhongg = store.Query(L"zhongg");
+    CHECK(!zhongg.empty());
+    CHECK_EQ_W(zhongg[0].word, L"中国");
+    CHECK(!zhongg[0].abbreviated);
+
+    // "sh" is both a full-pinyin prefix (是/时/...) and an abbreviation (上海 shanghai).
+    auto sh = store.Query(L"sh");
+    CHECK(!sh.empty());
+    CHECK(ContainsWord(sh, L"上海"));
+    bool shanghaiAbbreviated = false;
+    for (const Candidate& c : sh) {
+        if (c.word == L"上海") shanghaiAbbreviated = c.abbreviated;
+    }
+    CHECK(shanghaiAbbreviated);
+
+    // Hotwords with non-pinyin keys still match their full spelling and usable shorthands.
+    auto yyds = store.Query(L"yyds");
+    CHECK(!yyds.empty());
+    CHECK_EQ_W(yyds[0].word, L"永远的神");
+    CHECK(yyds[0].exact);
+    auto yyd = store.Query(L"yyd");  // plain prefix of the hotword key
+    CHECK(ContainsWord(yyd, L"永远的神"));
+    auto zdjd = store.Query(L"zdjd");
+    CHECK(!zdjd.empty());
+    CHECK_EQ_W(zdjd[0].word, L"尊嘟假嘟");
+    CHECK(zdjd[0].abbreviated);
+    auto bbql = store.Query(L"bbql");
+    CHECK(!bbql.empty());
+    CHECK_EQ_W(bbql[0].word, L"芭比Q了");
+    CHECK(bbql[0].abbreviated);
+    auto sq = store.Query(L"sq");
+    CHECK(ContainsWord(sq, L"栓Q"));
+    auto shuanq = store.Query(L"shuanq");
+    CHECK(!shuanq.empty());
+    CHECK_EQ_W(shuanq[0].word, L"栓Q");
+    CHECK(shuanq[0].exact);
+
+    // No accidental matches.
+    CHECK(store.Query(L"abc").empty());
+    CHECK(store.Query(L"qqqqqq").empty());
+}
+
 void TestMissingBase(const std::wstring& tempRoot) {
     std::wstring dir = MakeTestDir(tempRoot, L"missing_base");
     std::wstring stale = JoinPath(dir, L"base_dict.json");
@@ -345,6 +501,8 @@ int wmain() {
     TestBaseAndRanking(tempRoot);
     TestPersonal(tempRoot);
     TestHotReload(tempRoot);
+    TestPinyinMatching();
+    TestAbbreviations(tempRoot);
     TestMissingBase(tempRoot);
 
     std::wprintf(L"core_tests: %d checks, %d failures\n", g_checks, g_failures);

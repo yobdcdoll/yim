@@ -11,7 +11,7 @@
       "source": "sample-feed-v2"
     },
     {
-      "pinyin": "zundu",
+      "pinyin": "zundujiadu",
       "word": "尊嘟假嘟",
       "weight": 950,
       "source": "sample-feed-v2"
@@ -77,7 +77,7 @@
       "source": "sample-feed-v2"
     },
     {
-      "pinyin": "bale",
+      "pinyin": "babiqle",
       "word": "芭比Q了",
       "weight": 650,
       "source": "sample-feed-v2"
@@ -96,6 +96,12 @@
     },
     {
       "pinyin": "chengshi",
+      "word": "城市漫步",
+      "weight": 900,
+      "source": "sample-feed-v2"
+    },
+    {
+      "pinyin": "chengshimanbu",
       "word": "城市漫步",
       "weight": 900,
       "source": "sample-feed-v2"
